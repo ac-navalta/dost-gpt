@@ -1,7 +1,8 @@
-def build_prompt(question: str, results: dict) -> str:
+def build_prompt(question: str, candidates: list[dict]) -> str:
     context = ""
-    for doc, meta in zip(results["documents"][0], results["metadatas"][0]):
-        context += f"\nSource: {meta.get('source', 'unknown')}\n{doc}\n"
+    for c in candidates:
+        source = c["metadata"].get("source", "unknown")
+        context += f"\nSource: {source}\n{c['text']}\n"
 
     return f"""You are DOST-GPT, an assistant for DOST-SEI scholarship questions.
 Answer ONLY using the context below. If the answer isn't in the context, say

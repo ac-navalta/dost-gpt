@@ -33,3 +33,14 @@ def query(text: str, k: int):
     collection = get_collection()
     query_embedding = embed_text(text)
     return collection.query(query_embeddings=[query_embedding], n_results=k)
+
+def query_candidates(text: str, k: int) -> list[dict]:
+    """Like query(), but returns a flat list of {text, metadata, distance}
+    dicts instead of Chroma's raw nested result — easier to filter and rerank."""
+    results = query(text, k)
+    candidates = []
+    for doc, meta, dist in zip(
+        results["documents"][0], results["metadatas"][0], results["distances"][0]
+    ):
+        candidates.append({"text": doc, "metadata": meta, "distance": dist})
+    return candidates
