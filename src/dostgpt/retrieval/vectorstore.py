@@ -12,8 +12,17 @@ def get_collection():
     client = chromadb.PersistentClient(path=settings.chroma_path)
     return client.get_or_create_collection("dostgpt")
 
+def reset_collection():
+    """Delete and recreate the collection so rebuilds start clean.
+    Without this, re-running build_index.py after changing the chunker
+    would silently keep the OLD chunks — Chroma's add() skips ids that
+    already exist rather than overwriting them."""
+    client = chromadb.PersistentClient(path=settings.chroma_path)
+    client.delete_collection("dostgpt")
+    return client.get_or_create_collection("dostgpt")
+
 def add_chunks(chunks: list[dict]):
-    collection = get_collection()
+    collection = reset_collection()
     ids = [str(i) for i in range(len(chunks))]
     embeddings = [embed_text(c["text"]) for c in chunks]
     documents = [c["text"] for c in chunks]
