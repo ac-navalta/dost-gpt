@@ -6,13 +6,28 @@ from dostgpt.config import settings
 
 _client = genai.Client(api_key=settings.google_api_key)
 
+def embed_texts(texts: list[str], task_type: str, batch_size: int = 100) -> list[list[float]]:
+    """Embed many texts in as few API calls as possible.
+
+    Gemini's embedding endpoint accepts a LIST of texts per request and
+    returns a matching list of embeddings — one call can cover up to
+    ~100 texts. batch_size caps each request so a large knowledge base
+    still splits into a handful of calls instead of one call per text.
+    """
+    all_embeddings = []
+    for i in range(0, len(texts), batch_size):
+        batch = texts[i:i + batch_size]
+        result = _client.models.embed_content(
+            model=settings.gemini_embed_model,
+            contents=batch,
+            config=types.EmbedContentConfig(task_type=task_type),
+        )
+        all_embeddings.extend(e.values for e in result.embeddings)
+    return all_embeddings
+
+
 def embed_text(text: str, task_type: str = "RETRIEVAL_DOCUMENT") -> list[float]:
-    result = _client.models.embed_content(
-        model=settings.gemini_embed_model,
-        contents=text,
-        config=types.EmbedContentConfig(task_type=task_type),
-    )
-    return result.embeddings[0].values
+    return embed_texts([text], task_type=task_type)[0]
 
 
 def get_collection():
@@ -31,8 +46,9 @@ def reset_collection():
 def add_chunks(chunks: list[dict]):
     collection = reset_collection()
     ids = [str(i) for i in range(len(chunks))]
-    embeddings = [embed_text(c["text"], task_type="RETRIEVAL_DOCUMENT") for c in chunks]
-    documents = [c["text"] for c in chunks]
+    texts = [c["text"] for c in chunks]
+    embeddings = embed_texts(texts, task_type="RETRIEVAL_DOCUMENT")
+    documents = texts
     metadatas = [c["metadata"] for c in chunks]
     collection.add(ids=ids, embeddings=embeddings, documents=documents, metadatas=metadatas)
 
