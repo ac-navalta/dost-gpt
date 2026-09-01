@@ -1,12 +1,19 @@
 import chromadb
-import ollama
+from google import genai
+from google.genai import types
 
 from dostgpt.config import settings
 
+_client = genai.Client(api_key=settings.google_api_key)
 
-def embed_text(text: str) -> list[float]:
-    response = ollama.embed(model=settings.ollama_embed_model, input=text)
-    return response["embeddings"][0]
+def embed_text(text: str, task_type: str = "RETRIEVAL_DOCUMENT") -> list[float]:
+    result = _client.models.embed_content(
+        model=settings.gemini_embed_model,
+        contents=text,
+        config=types.EmbedContentConfig(task_type=task_type),
+    )
+    return result.embeddings[0].values
+
 
 def get_collection():
     client = chromadb.PersistentClient(path=settings.chroma_path)
@@ -24,14 +31,14 @@ def reset_collection():
 def add_chunks(chunks: list[dict]):
     collection = reset_collection()
     ids = [str(i) for i in range(len(chunks))]
-    embeddings = [embed_text(c["text"]) for c in chunks]
+    embeddings = [embed_text(c["text"], task_type="RETRIEVAL_DOCUMENT") for c in chunks]
     documents = [c["text"] for c in chunks]
     metadatas = [c["metadata"] for c in chunks]
     collection.add(ids=ids, embeddings=embeddings, documents=documents, metadatas=metadatas)
 
 def query(text: str, k: int):
     collection = get_collection()
-    query_embedding = embed_text(text)
+    query_embedding = embed_text(text, task_type="RETRIEVAL_QUERY")
     return collection.query(query_embeddings=[query_embedding], n_results=k)
 
 def query_candidates(text: str, k: int) -> list[dict]:
