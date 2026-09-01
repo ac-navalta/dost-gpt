@@ -1,10 +1,27 @@
 import chromadb
 from google import genai
 from google.genai import types
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from dostgpt.config import settings
 
 _client = genai.Client(api_key=settings.google_api_key)
+
+def _is_rate_limited(exc: BaseException) -> bool:
+    return "RESOURCE_EXHAUSTED" in str(exc) or "429" in str(exc)
+
+@retry(
+    retry=retry_if_exception(_is_rate_limited),
+    wait=wait_exponential(multiplier=5, min=5, max=60),
+    stop=stop_after_attempt(6),
+)
+
+def _embed_call(batch: list[str], task_type: str):
+    return _client.models.embed_content(
+        model=settings.gemini_embed_model,
+        contents=batch,
+        config=types.EmbedContentConfig(task_type=task_type),
+    )
 
 def embed_texts(texts: list[str], task_type: str, batch_size: int = 100) -> list[list[float]]:
     """Embed many texts in as few API calls as possible.
@@ -17,14 +34,9 @@ def embed_texts(texts: list[str], task_type: str, batch_size: int = 100) -> list
     all_embeddings = []
     for i in range(0, len(texts), batch_size):
         batch = texts[i:i + batch_size]
-        result = _client.models.embed_content(
-            model=settings.gemini_embed_model,
-            contents=batch,
-            config=types.EmbedContentConfig(task_type=task_type),
-        )
+        result = _embed_call(batch, task_type)
         all_embeddings.extend(e.values for e in result.embeddings)
     return all_embeddings
-
 
 def embed_text(text: str, task_type: str = "RETRIEVAL_DOCUMENT") -> list[float]:
     return embed_texts([text], task_type=task_type)[0]
