@@ -2,8 +2,9 @@ from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
-    ollama_llm_model: str = "qwen2.5:3b-instruct-q4_K_M"
-    ollama_embed_model: str = "nomic-embed-text"
+    google_api_key: str
+    gemini_llm_model: str = "gemini-2.5-flash-lite"
+    gemini_embed_model: str = "gemini-embedding-001"
     chroma_path: str = "data/vectorstore"
     top_k_candidates: int = 15
     top_k_final: int = 4
