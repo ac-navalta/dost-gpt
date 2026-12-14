@@ -1,11 +1,32 @@
+# Personal study notes (local only)
+lessons/
+
+# Python / uv
 .venv/
+backend/.venv/
 __pycache__/
 *.pyc
-data/vectorstore/
-.env
-*.log
-.idea/
-.pytest_cache/
 *.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 build/
 dist/
+
+# Frontend (Next.js)
+frontend/node_modules/
+frontend/.next/
+
+# Local data & artifacts
+data/vectorstore/
+data/raw/
+
+# Secrets & local overrides
+.env
+.env.local
+*.log
+
+# IDE / OS
+.idea/
+.claude/
+.DS_Store

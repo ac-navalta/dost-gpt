@@ -1,0 +1,42 @@
+[project]
+name = "dostgpt"
+version = "0.1.0"
+description = "Production RAG assistant for DOST-SEI scholarship programs"
+readme = "README.md"
+authors = [
+    { name = "Anthony Cedric Navalta", email = "acbnavalta@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = []
+
+[project.scripts]
+dostgpt = "dostgpt:main"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+# E/F = pycodestyle + pyflakes, I = import sorting, UP = modern Python syntax,
+# B = flake8-bugbear (common bugs), SIM = flake8-simplify
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+warn_unused_ignores = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
