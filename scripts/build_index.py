@@ -1,18 +1,29 @@
+"""Stage 3: chunk data/knowledge_base/ and rebuild the Chroma index (uses the Gemini API)."""
+
 import logging
 
+from dostgpt.config import settings
 from dostgpt.ingestion.loader import load_documents
-from dostgpt.ingestion.splitter import split_documents_bin_packed
+from dostgpt.ingestion.splitter import chunk_documents
 from dostgpt.logging_config import setup_logging
-from dostgpt.retrieval.vectorstore import add_chunks
+from dostgpt.retrieval.vectorstore import rebuild_collection
 
-setup_logging()
 logger = logging.getLogger(__name__)
 
-docs = load_documents("data/knowledge_base")
-logger.info(f"Loaded {len(docs)} documents")
 
-chunks = split_documents_bin_packed(docs)
-logger.info(f"Created {len(chunks)} chunks")
+def build_index() -> None:
+    docs = load_documents(settings.knowledge_base_path)
+    if not docs:
+        raise SystemExit(f"No documents in {settings.knowledge_base_path}; run scripts/extract.py first.")
+    logger.info("Loaded %d documents", len(docs))
 
-add_chunks(chunks)
-logger.info("Vector database built successfully")
+    chunks = chunk_documents(docs)
+    logger.info("Created %d chunks", len(chunks))
+
+    rebuild_collection(chunks)
+    logger.info("Vector database rebuilt at %s", settings.chroma_path)
+
+
+if __name__ == "__main__":
+    setup_logging()
+    build_index()

@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DOST-GPT — AI Scholarship Adviser (DOST-SEI)</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">🎓</div>
+          <div class="brand-text">
+            <h1>DOST-GPT</h1>
+            <span>DOST-SEI Scholarship Adviser</span>
+          </div>
+        </div>
+        <button class="icon-btn mobile-only" id="closeSidebarBtn" title="Close sidebar" aria-label="Close sidebar">✕</button>
+      </div>
+
+      <div class="sidebar-actions">
+        <button class="btn-primary new-chat-btn" id="newChatBtn">
+          <span class="btn-icon">＋</span>
+          <span>New Conversation</span>
+        </button>
+      </div>
+
+      <!-- Scholarship Program Scope Filter -->
+      <div class="sidebar-section">
+        <div class="section-label">Scholarship Program Scope</div>
+        <div class="program-filter-list" id="programFilterList" role="listbox" aria-label="Filter by DOST-SEI Program">
+          <!-- Populated dynamically from /api/config -->
+        </div>
+      </div>
+
+      <!-- Conversation History -->
+      <div class="sidebar-section conversations-section">
+        <div class="section-label-row">
+          <span class="section-label">Conversations</span>
+          <button class="text-btn" id="clearAllChatsBtn" title="Delete all saved conversations">Clear all</button>
+        </div>
+        <div class="conversation-list" id="conversationList">
+          <!-- Populated from localStorage -->
+        </div>
+      </div>
+
+      <!-- RAG & .env Settings Status -->
+      <div class="sidebar-footer">
+        <div class="rag-status-card" id="ragStatusCard">
+          <div class="status-row">
+            <span class="status-dot"></span>
+            <span class="status-title">RAG Pipeline Active</span>
+          </div>
+          <div class="status-meta">
+            <div><span>LLM:</span> <strong id="cfgModel">gemini-3.8-flash</strong></div>
+            <div><span>Retrieval:</span> <strong id="cfgRetrieval">Hybrid BM25 + Cosine + Rerank</strong></div>
+            <div><span>Max Tokens:</span> <strong id="cfgMaxTokens">5096</strong></div>
+          </div>
+        </div>
+
+        <div class="footer-buttons">
+          <button class="btn-secondary" id="exportChatBtn" title="Export current conversation as Markdown">
+            ⬇ Export MD
+          </button>
+          <button class="btn-danger" id="shutdownBtn" title="Shut down the local DOST-GPT server">
+            ⏻ Shut Down
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Chat Area -->
+    <main class="main-area">
+      <!-- Top Bar -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn" id="toggleSidebarBtn" title="Toggle sidebar" aria-label="Toggle sidebar">☰</button>
+          <div class="chat-title-group">
+            <h2 id="currentChatTitle">DOST-SEI Scholarship Adviser</h2>
+            <div class="active-scope-pill" id="activeScopePill">
+              <span class="scope-dot"></span>
+              <span id="activeScopeText">All DOST-SEI Programs</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <button class="icon-btn" id="themeToggleBtn" title="Toggle Light/Dark theme" aria-label="Toggle theme">
+            ☀
+          </button>
+        </div>
+      </header>
+
+      <!-- Scrollable Messages Container -->
+      <div class="chat-scroll-area" id="chatScrollArea">
+        <!-- Welcome Empty State -->
+        <div class="welcome-view" id="welcomeView">
+          <div class="welcome-hero">
+            <div class="hero-badge">Official DOST-SEI Knowledge Base • Hybrid RAG</div>
+            <h2>How can I help with your DOST-SEI Scholarship inquiry?</h2>
+            <p>
+              Ask about eligibility, documentary requirements, application steps, financial privileges,
+              priority S&amp;T programs, consortium universities, or schedules across all DOST-SEI undergraduate and graduate scholarships.
+            </p>
+          </div>
+
+          <div class="quick-programs-bar" id="quickProgramsBar">
+            <!-- Quick program pills -->
+          </div>
+
+          <div class="starter-section">
+            <div class="starter-header">
+              <span id="starterCategoryLabel">Suggested Questions — All DOST-SEI Programs</span>
+            </div>
+            <div class="starter-grid" id="starterGrid">
+              <!-- Starter prompt cards -->
+            </div>
+          </div>
+        </div>
+
+        <!-- Active Conversation Messages -->
+        <div class="messages-list" id="messagesList" hidden></div>
+      </div>
+
+      <!-- Bottom Composer -->
+      <div class="composer-wrapper">
+        <form class="composer-form" id="composerForm">
+          <div class="composer-box">
+            <textarea
+              id="messageInput"
+              rows="1"
+              placeholder="Ask about DOST-SEI scholarships, eligibility, requirements, stipends, or deadlines..."
+              aria-label="Ask a question about DOST-SEI scholarships"
+            ></textarea>
+            <div class="composer-actions">
+              <span class="composer-hint" id="composerHint">Enter to send · Shift+Enter for new line</span>
+              <button type="button" class="btn-stop" id="stopBtn" hidden title="Stop generating">
+                ■ Stop
+              </button>
+              <button type="submit" class="btn-send" id="sendBtn" title="Send question">
+                <span>Send</span>
+                <span class="send-arrow">➤</span>
+              </button>
+            </div>
+          </div>
+        </form>
+        <div class="disclaimer-bar">
+          Grounded strictly in official DOST-SEI documents &amp; brochures. Always verify final deadlines on
+          <a href="https://science-scholarships.ph" target="_blank" rel="noopener noreferrer">science-scholarships.ph</a>
+          and <a href="https://www.sei.dost.gov.ph" target="_blank" rel="noopener noreferrer">sei.dost.gov.ph</a>.
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

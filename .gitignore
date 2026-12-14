@@ -2,10 +2,13 @@
 __pycache__/
 *.pyc
 data/vectorstore/
+data/raw/
 .env
 *.log
 .idea/
+.claude/
 .pytest_cache/
+.ruff_cache/
 *.egg-info/
 build/
 dist/
