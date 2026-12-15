@@ -7,7 +7,11 @@ from datetime import UTC, datetime
 
 from dostgpt.generation.prompts import PROMPT_VERSION, build_system_instruction
 from dostgpt.guardrails.input_guard import MAX_QUESTION_CHARS, check_input, redact_pii
-from dostgpt.guardrails.output_guard import should_abstain, verify_citations
+from dostgpt.guardrails.output_guard import (
+    sanitize_markdown_output,
+    should_abstain,
+    verify_citations,
+)
 from dostgpt.retrieval.schemas import RetrievalResult, RetrievedChunk
 
 
@@ -84,6 +88,62 @@ def test_verify_citations_strips_out_of_range_hallucinated_markers() -> None:
     assert "[1]" in report.cleaned_answer
     assert "[2]" in report.cleaned_answer
     assert "\n  - Nested bullet [1] with 2-space indent" in report.cleaned_answer
+
+
+def test_sanitize_markdown_output_cleans_latex_and_html_tags() -> None:
+    raw = (
+        "- Recent Passport-size Identification Photograph "
+        r"($4.5\text{ cm} \times 3.5\text{ cm}$ or $1.8\text{ in} \times 1.4\text{ in}$) [6]"
+        "\n"
+        r"- Minimum GWA: $\ge 83\%$ and age $\le 50$."
+        "\n"
+        "- Tuition: $100 to $200 USD equivalent.<br>"
+        "Second line with <b>bold</b> and <sup>(1)</sup>."
+        "\n\n"
+        "| Privilege | Amount |\n"
+        "| --- | --- |\n"
+        "| Tuition | Actual fees up to<br>PHP 40,000/AY |\n"
+        "| Deadlines | 1st Sem: Jun 15<br>2nd Sem: Nov 21 |\n"
+    )
+    cleaned = sanitize_markdown_output(raw)
+    assert "(4.5 cm × 3.5 cm or 1.8 in × 1.4 in) [6]" in cleaned
+    assert "Minimum GWA: ≥ 83% and age ≤ 50." in cleaned
+    assert "$100 to $200 USD" in cleaned
+    assert "<br>" not in cleaned
+    assert "<sup>" not in cleaned
+    assert "**bold**" in cleaned
+    assert "(1)" in cleaned
+    assert "| Tuition | Actual fees up to PHP 40,000/AY |" in cleaned
+    assert "| Deadlines | 1st Sem: Jun 15; 2nd Sem: Nov 21 |" in cleaned
+
+    # Fenced code blocks remain untouched
+    with_code = "Text <br> here\n```tex\n$4.5\\text{ cm}$\n<br>\n```"
+    cleaned_code = sanitize_markdown_output(with_code)
+    assert "$4.5\\text{ cm}$" in cleaned_code
+    assert "```tex\n$4.5\\text{ cm}$\n<br>\n```" in cleaned_code
+
+
+def test_verify_citations_handles_openui_blocks_and_preserves_syntax() -> None:
+    raw = (
+        "Here are the DOST-SEI Undergraduate privileges [1].\n\n"
+        "```openui\n"
+        "root = WidgetGroup([privs])\n"
+        'privs = PrivilegeGrid("UGS Privileges", [b1, b2])\n'
+        'b1 = BenefitItem("Monthly Stipend", "PHP 8,000/month", [1, 9], '
+        '"Photo: $4.5\\\\text{ cm}$")\n'
+        'b2 = BenefitItem("Tuition", "Up to PHP 40,000/AY", [8], "Line 1<br>Line 2")\n'
+        "```"
+    )
+    report = verify_citations(raw, num_sources=3)
+    assert report.valid_citations == [1]
+    assert report.invalid_citations == [8, 9]
+    assert report.has_grounded_citations is True
+    assert "[1]" in report.cleaned_answer
+    # Out-of-range indices are removed while keeping valid OpenUI array brackets
+    assert 'b1 = BenefitItem("Monthly Stipend", "PHP 8,000/month", [1],' in report.cleaned_answer
+    assert 'b2 = BenefitItem("Tuition", "Up to PHP 40,000/AY", [],' in report.cleaned_answer
+    assert "<br>" not in report.cleaned_answer
+    assert "Line 1 Line 2" in report.cleaned_answer
 
 
 def test_gemini_ipv4_transport_and_circuit_breaker_classification() -> None:

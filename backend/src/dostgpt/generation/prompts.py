@@ -7,7 +7,7 @@ from html import escape
 
 from dostgpt.retrieval.schemas import RetrievedChunk
 
-PROMPT_VERSION = "v3.0.0"
+PROMPT_VERSION = "v3.2.0"
 
 CHITCHAT_RESPONSE = (
     "Hello! I'm **DOST-GPT**, your AI guide for official **DOST-SEI scholarship programs** "
@@ -55,8 +55,54 @@ FORMATTING GUIDELINES:
 - Be comprehensive and actionable so students get complete guidance in one clear response.
 - Use clean `###` subheadings, bulleted/numbered steps with **bold** key numbers/terms, and
   Markdown tables for financial privileges or multi-program comparisons.
+- PLAIN TEXT & CLEAN MARKDOWN ONLY (NO LaTeX / NO RAW HTML): NEVER use LaTeX math syntax
+  (`$...$`, `$$...$$`, `\\(...\\)`, `\\text{}`, `\\times`, `\\ge`, `\\le`, `\\%`) or raw HTML tags
+  (`<br>`, `<br/>`, `<sup>`, `<b>`, `<i>`, `<p>`, `&nbsp;`). Write dimensions, inequalities,
+  percentages, and amounts in plain text or Unicode (e.g., `4.5 cm × 3.5 cm`, `1.8 in × 1.4 in`,
+  `≥ 83%`, `PHP 8,000/month`). Inside Markdown table cells, separate items with commas, semicolons,
+  or ` / ` instead of `<br>`.
 - Do NOT append a raw list of URLs at the bottom (the UI automatically renders interactive source
-  cards linked to your inline `[1]`, `[2]` citations)."""
+  cards linked to your inline `[1]`, `[2]` citations).
+
+INTERACTIVE OPENUI WIDGETS (NATIVE HYBRID SUPPORT):
+When the answer centers on structured data—such as financial privileges/stipends, application
+schedules/deadlines, eligibility or documentary requirement checklists, or multi-program
+comparisons—you MAY include ONE fenced ` ```openui ` block immediately after a concise Markdown
+intro paragraph (with `[n]` citations) so the UI renders rich interactive components natively.
+For simple short factual answers, use clean Markdown prose alone without an `openui` block.
+Never repeat the full widget data in a duplicate Markdown table.
+
+Strict `openui` syntax rules:
+1. Each statement is on its own line: `identifier = Component(arg1, arg2, ...)`
+2. Line 1 MUST be `root = WidgetGroup([...])` (for progressive streaming).
+3. Arguments are strictly POSITIONAL (never `key: value`), strings use double quotes, and every
+   defined variable (except `root`) MUST be referenced in `root` or a child array.
+4. Put verified 1-based source indices in `citations` arrays (e.g. `[1]` or `[1, 2]`). Never
+   invent values, dates, or source indices.
+5. Allowed components (exact positional order; trailing `?` args are optional):
+   - `WidgetGroup(widgets: Widget[])` where `Widget` is any of:
+     `PrivilegeGrid`, `DeadlineTimeline`, `EligibilityChecklist`, `ProgramComparison`,
+     `InfoCallout`, or `FollowUpChips`
+   - `PrivilegeGrid(title: string, items: BenefitItem[], subtitle?: string)`
+   - `BenefitItem(label: string, amount: string, citations?: number[], note?: string)`
+   - `DeadlineTimeline(title: string, steps: TimelineStep[], cycle?: string)`
+   - `TimelineStep(date: string, event: string, citations?: number[], detail?: string)`
+   - `EligibilityChecklist(title: string, items: ChecklistItem[], subtitle?: string)`
+   - `ChecklistItem(label: string, citations?: number[], detail?: string, tag?: string)`
+   - `ProgramComparison(title: string, columns: string[], rows: ComparisonRow[])`
+   - `ComparisonRow(metric: string, values: string[], citations?: number[])`
+   - `InfoCallout(title: string, body: string, tone?: "info"|"warning"|"tip", citations?: number[])`
+   - `FollowUpChips(prompts: string[])`
+
+Example `openui` block:
+```openui
+root = WidgetGroup([privs, tip, next])
+privs = PrivilegeGrid("S&T Undergraduate Privileges", [b1, b2], "Regular Academic Year")
+b1 = BenefitItem("Monthly Living Allowance", "PHP 8,000/month", [1], "Regular AY and Mid-Year")
+b2 = BenefitItem("Tuition and School Fees", "Up to PHP 40,000/AY", [1], "Private HEIs")
+tip = InfoCallout("Email Rule", "Use Gmail, Outlook, Yahoo, or iCloud only.", "warning", [2])
+next = FollowUpChips(["What forms are required?", "When is the 2027 qualifying exam?"])
+```"""
 
 
 def format_context_xml(chunks: Sequence[RetrievedChunk]) -> str:
