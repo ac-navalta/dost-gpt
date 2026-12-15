@@ -7,7 +7,9 @@ from dataclasses import dataclass
 
 from google.genai import types
 
+from dostgpt.core.config import get_settings
 from dostgpt.core.gemini import generate_with_fallback, stream_with_fallback
+from dostgpt.orchestration.memory import sanitize_history, trim_history_to_budget
 from dostgpt.orchestration.schemas import ChatMessage
 
 
@@ -25,8 +27,14 @@ def _to_genai_contents(
     history: Sequence[ChatMessage],
     question: str,
 ) -> list[types.Content]:
+    settings = get_settings()
+    bounded = trim_history_to_budget(
+        sanitize_history(history),
+        max_messages=settings.history_max_messages,
+        max_chars=settings.history_max_chars,
+    )
     contents: list[types.Content] = []
-    for msg in history[-8:]:
+    for msg in bounded:
         role = "model" if msg.role == "assistant" else "user"
         contents.append(types.Content(role=role, parts=[types.Part.from_text(text=msg.content)]))
     contents.append(types.Content(role="user", parts=[types.Part.from_text(text=question)]))

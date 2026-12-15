@@ -43,6 +43,11 @@ def redact_pii(text: str) -> str:
     return masked
 
 
+def contains_prompt_injection(text: str) -> bool:
+    """Return True if text matches deterministic prompt-injection or XML-escape patterns."""
+    return any(pattern.search(text) for pattern in _INJECTION_PATTERNS)
+
+
 def check_input(question: str) -> InputGuardResult:
     """Validate user input before invoking planner, embeddings, or database search."""
     cleaned = question.strip()
@@ -63,16 +68,15 @@ def check_input(question: str) -> InputGuardResult:
             ),
         )
 
-    for pattern in _INJECTION_PATTERNS:
-        if pattern.search(cleaned):
-            return InputGuardResult(
-                allowed=False,
-                reason="prompt_injection",
-                refusal_message=(
-                    "I can't process requests that attempt to override my instructions or "
-                    "reveal internal prompts. I'm happy to help with any official DOST-SEI "
-                    "scholarship question!"
-                ),
-            )
+    if contains_prompt_injection(cleaned):
+        return InputGuardResult(
+            allowed=False,
+            reason="prompt_injection",
+            refusal_message=(
+                "I can't process requests that attempt to override my instructions or "
+                "reveal internal prompts. I'm happy to help with any official DOST-SEI "
+                "scholarship question!"
+            ),
+        )
 
     return InputGuardResult(allowed=True, sanitized_query=cleaned)

@@ -9,8 +9,10 @@ from collections.abc import Sequence
 from google.genai import types
 from pydantic import BaseModel, Field
 
+from dostgpt.core.config import get_settings
 from dostgpt.core.gemini import generate_with_fallback
 from dostgpt.ingestion.sites import PROGRAM_NAMES
+from dostgpt.orchestration.memory import format_planner_history, sanitize_history
 from dostgpt.orchestration.schemas import ChatMessage, IntentType, QueryPlan
 
 logger = logging.getLogger(__name__)
@@ -39,6 +41,15 @@ _HISTORICAL_RE = re.compile(
 
 _YEAR_RANGE_RE = re.compile(r"\b(202\d\s*[-–/]\s*202\d)\b")
 _SINGLE_YEAR_RE = re.compile(r"\b(202[0-9]|203\d)\b")
+
+# Anaphora / conversational back-references that require multi-turn rewriting.
+_BACKREF_RE = re.compile(
+    r"(?:^\s*(?:and|or|but|so)\b|"
+    r"\b(?:it|its|they|them|their|theirs|this|that|these|those|former|latter|"
+    r"same|both|either|neither|instead|also|too|else|other|another|"
+    r"what\s+about|how\s+about)\b)",
+    re.IGNORECASE,
+)
 
 _DOST_DOMAIN_RE = re.compile(
     r"\b(?:dost|sei|scholar\w*|stipend|allowance|tuition|gwa|ra\s*7687|ra\s*10612|eo\s*128|"
@@ -225,15 +236,26 @@ def plan_query(
             planner_mode="fast_path",
         )
 
+    settings = get_settings()
+    clean_history = sanitize_history(history)
     detected_programs = detect_programs(cleaned)
     has_domain_signal = bool(_DOST_DOMAIN_RE.search(cleaned)) or bool(detected_programs)
     _year, include_historical = detect_temporal_scope(cleaned)
     is_comparison = bool(_COMPARISON_RE.search(cleaned)) or len(detected_programs) >= 2
     can_fast_compare = len(detected_programs) >= 2 and not include_historical
 
-    # Tier 1: Zero-cost single-turn fast path for clear lookups & explicit program comparisons
+    # A multi-turn message is still self-contained if it explicitly names a DOST-SEI
+    # program, has no back-references/pronouns, and is a full question (not a terse fragment).
+    is_self_contained_multi_turn = (
+        bool(detected_programs)
+        and has_domain_signal
+        and not _BACKREF_RE.search(cleaned)
+        and len(cleaned.split()) >= 5
+    )
+
+    # Tier 1: Zero-cost fast path for clear lookups & explicit program comparisons
     if (
-        not history
+        (not clean_history or is_self_contained_multi_turn)
         and (not is_comparison or can_fast_compare)
         and (has_domain_signal or (explicit_program and explicit_program in VALID_PROGRAMS))
     ):
@@ -247,7 +269,7 @@ def plan_query(
     if not use_llm:
         plan = _deterministic_plan(
             cleaned,
-            history=history,
+            history=clean_history,
             explicit_program=explicit_program,
             mode="fast_path",
         )
@@ -256,8 +278,10 @@ def plan_query(
         return plan
 
     # Tier 2: Structured LLM planner for multi-turn rewrites, comparisons, and ambiguity
-    history_lines = [f"{m.role.upper()}: {m.content[:400]}" for m in history[-6:]]
-    history_block = "\n".join(history_lines) if history_lines else "(none)"
+    history_block = format_planner_history(
+        clean_history,
+        max_messages=settings.planner_history_messages,
+    )
     program_hint = explicit_program if explicit_program in VALID_PROGRAMS else "(none)"
     prompt = (
         f"Conversation history:\n{history_block}\n\n"
@@ -283,7 +307,7 @@ def plan_query(
         logger.warning("LLM query planner failed (%s); falling back to deterministic plan", exc)
         plan = _deterministic_plan(
             cleaned,
-            history=history,
+            history=clean_history,
             explicit_program=explicit_program,
             mode="fallback",
         )
