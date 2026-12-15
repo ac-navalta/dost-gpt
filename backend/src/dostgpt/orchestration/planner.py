@@ -21,8 +21,10 @@ VALID_PROGRAMS: frozenset[str] = frozenset(PROGRAM_NAMES.keys())
 
 _CHITCHAT_PHRASE = (
     r"(?:(?:hi+|hello+|hey+)(?:\s+there)?|good\s+(?:morning|afternoon|evening)|"
-    r"thanks?(?:\s+you)?|thank\s+you(?:\s+so\s+much)?|salamat|ty|bye|goodbye|"
-    r"how\s+are\s+you|who\s+are\s+you|what\s+can\s+you\s+do)"
+    r"magandang\s+(?:umaga|hapon|gabi)|k[au]musta(?:\s+ka)?|"
+    r"thanks?(?:\s+you)?|thank\s+you(?:\s+so\s+much)?|(?:maraming\s+)?salamat|ty|bye|goodbye|"
+    r"paalam|how\s+are\s+you|who\s+are\s+you|sino\s+ka|what\s+can\s+you\s+do)"
+    r"(?:\s+(?:po|ho|aiko))*"
 )
 _CHITCHAT_RE = re.compile(
     rf"^\s*{_CHITCHAT_PHRASE}(?:[\s,!?.]+{_CHITCHAT_PHRASE})*[\s!?.]*$",
@@ -30,7 +32,24 @@ _CHITCHAT_RE = re.compile(
 )
 
 _COMPARISON_RE = re.compile(
-    r"\b(?:compare|comparison|difference|differences|versus|vs\.?|better\s+than|differs?)\b",
+    r"\b(?:compare|comapre|comparison|difference|differences|differentiate|versus|vs\.?|"
+    r"better\s+than|differs?|kaibahan|pagkakaiba|ikumpara|ihambing)\b",
+    re.IGNORECASE,
+)
+
+_CATALOG_RE = re.compile(
+    r"(?:\b(?:all|every|list\s+all|list\s+of|available|different|various)\s+"
+    r"(?:the\s+)?(?:dost(?:-sei)?\s+)?scholarship(?:\s+programs?|s)?\b|"
+    r"\bwhat\s+scholarships?\s+(?:does|do)\s+dost(?:-sei)?\s+offer\b|"
+    r"\bcompare\s+(?:and\s+differentiate\s+)?all\s+(?:the\s+)?(?:dost(?:-sei)?\s+)?scholarship|"
+    r"\b(?:ano-ano|anu-ano|lahat\s+ng)\s+(?:ang\s+)?(?:mga\s+)?(?:dost(?:-sei)?\s+)?scholarship)",
+    re.IGNORECASE,
+)
+
+_TAGLISH_RE = re.compile(
+    r"\b(?:magkano|pwede|puwede|paano|pano|kailan|kelan|ano-ano|anu-ano|saan|sino|"
+    r"kaibahan|pagkakaiba|ikumpara|ihambing|kailangan|dokumento|benepisyo|kurso|"
+    r"unibersidad|iskolar|kahit|kapag|kung|yung|ang\s+mga|ba\s+ako|ba\s+ang|naman|po)\b",
     re.IGNORECASE,
 )
 
@@ -47,15 +66,16 @@ _BACKREF_RE = re.compile(
     r"(?:^\s*(?:and|or|but|so)\b|"
     r"\b(?:it|its|they|them|their|theirs|this|that|these|those|former|latter|"
     r"same|both|either|neither|instead|also|too|else|other|another|"
-    r"what\s+about|how\s+about)\b)",
+    r"what\s+about|how\s+about|eh\s+yung|paano\s+naman)\b)",
     re.IGNORECASE,
 )
 
 _DOST_DOMAIN_RE = re.compile(
-    r"\b(?:dost|sei|scholar\w*|stipend|allowance|tuition|gwa|ra\s*7687|ra\s*10612|eo\s*128|"
+    r"\b(?:dost|sei|scholar\w*|iskolar|stipend|allowance|tuition|gwa|ra\s*7687|ra\s*10612|eo\s*128|"
     r"merit|ugs|jlss|asthrdp|erdt|cbpsme|strand|best\s+for\s+ip|fgs|foreign\s+graduate|"
     r"form\s+[c-j]|form\s+e[1-5]|test\s+permit|qualifying\s+exam|return\s+of\s+service|"
-    r"priority\s+course|consortium|ncgsme|ssid|e-application|regional\s+office)\b",
+    r"priority\s+course|consortium|ncgsme|ssid|e-application|regional\s+office|"
+    r"benepisyo|dokumento|kurso)\b",
     re.IGNORECASE,
 )
 
@@ -142,20 +162,23 @@ the Philippines.
 
 Analyze the user's latest message (and conversation history if provided) and output a JSON plan:
 1. `intent`:
-   - "chitchat": greetings, thanks, farewells, asking who you are.
+   - "chitchat": greetings, thanks, farewells, asking who you are (English, Filipino, or Taglish).
+   - "catalog": asking for an overview, list, or broad comparison of ALL DOST-SEI scholarship
+     programs (e.g., "what scholarships does DOST offer?", "compare all scholarship programs").
    - "scholarship_qa": factual question about DOST-SEI scholarships, eligibility, stipends, forms,
      deadlines, priority courses, partner universities, regional offices, or SEI history/policies.
-   - "comparison": comparing two or more DOST-SEI scholarship programs OR comparing rules/stipends
-     across different years.
+   - "comparison": comparing two or three specific DOST-SEI scholarship programs OR comparing
+     rules/stipends across different years.
    - "out_of_scope": unrelated to DOST-SEI (coding help, non-DOST scholarships like CHED/SM, math
      homework, general trivia, politics, personal advice).
 2. `standalone_query`: Rewrite follow-up questions to be completely self-contained (resolve "it",
-   "that program", "their stipend").
-3. `sub_queries`: For "comparison", emit 2–3 focused search queries (one per program/year). For
-   single lookups, leave empty `[]`.
+   "that program", "their stipend"). If the user writes in Filipino or Taglish, translate
+   `standalone_query` into clear English search keywords so English document retrieval succeeds.
+3. `sub_queries`: For "comparison", emit 2–3 focused English search queries (one per program/year).
+   For single lookups or "catalog", leave empty `[]`.
 4. `target_programs`: Choose only from valid keys:
    ["ugs", "jlss", "best_ip", "asthrdp", "erdt", "cbpsme", "strand", "fgs", "sei",
-   "scholarships_portal"]. Leave `[]` if general or ambiguous.
+   "scholarships_portal"]. Leave `[]` if general, "catalog", or ambiguous.
 5. `academic_year`: Only set if user explicitly mentions a year/cycle (e.g., "2026", "2027-2028").
 6. `include_historical`: Set true ONLY if comparing past vs. current years or asking history."""
 
@@ -240,7 +263,25 @@ def plan_query(
     clean_history = sanitize_history(history)
     detected_programs = detect_programs(cleaned)
     has_domain_signal = bool(_DOST_DOMAIN_RE.search(cleaned)) or bool(detected_programs)
+    is_taglish = bool(_TAGLISH_RE.search(cleaned))
     _year, include_historical = detect_temporal_scope(cleaned)
+
+    # Tier 0.5: Zero-cost broad catalog overview ("compare all scholarship programs")
+    if (
+        not detected_programs
+        and not explicit_program
+        and not include_historical
+        and _CATALOG_RE.search(cleaned)
+    ):
+        return QueryPlan(
+            intent="catalog",
+            standalone_query="Overview and comparison of all DOST-SEI scholarship programs",
+            target_programs=[],
+            academic_year=_year,
+            include_historical=False,
+            planner_mode="fast_path",
+        )
+
     is_comparison = bool(_COMPARISON_RE.search(cleaned)) or len(detected_programs) >= 2
     can_fast_compare = len(detected_programs) >= 2 and not include_historical
 
@@ -253,9 +294,11 @@ def plan_query(
         and len(cleaned.split()) >= 5
     )
 
-    # Tier 1: Zero-cost fast path for clear lookups & explicit program comparisons
+    # Tier 1: Zero-cost fast path for clear English lookups & explicit program comparisons
+    # (Taglish queries go to Tier 2 when LLM planner is enabled so search terms translate cleanly)
     if (
-        (not clean_history or is_self_contained_multi_turn)
+        not is_taglish
+        and (not clean_history or is_self_contained_multi_turn)
         and (not is_comparison or can_fast_compare)
         and (has_domain_signal or (explicit_program and explicit_program in VALID_PROGRAMS))
     ):
