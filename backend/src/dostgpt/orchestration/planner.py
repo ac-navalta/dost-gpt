@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
+from typing import Literal
 
 from google.genai import types
 from pydantic import BaseModel, Field
@@ -46,12 +47,25 @@ _CATALOG_RE = re.compile(
     re.IGNORECASE,
 )
 
+ResponseLanguage = Literal["en", "taglish"]
+
 _TAGLISH_RE = re.compile(
-    r"\b(?:magkano|pwede|puwede|paano|pano|kailan|kelan|ano-ano|anu-ano|saan|sino|"
-    r"kaibahan|pagkakaiba|ikumpara|ihambing|kailangan|dokumento|benepisyo|kurso|"
-    r"unibersidad|iskolar|kahit|kapag|kung|yung|ang\s+mga|ba\s+ako|ba\s+ang|naman|po)\b",
+    r"(?:\b(?:magkano|pwede|puwede|paano|pano|kailan|kelan|ano-ano|anu-ano|ano|bakit|saan|"
+    r"sino|ilan|ilang|meron|mayroon|wala|hindi|paki|tulong|tanong|kaibahan|pagkakaiba|"
+    r"ikumpara|ihambing|kailangan|dokumento|benepisyo|kurso|unibersidad|iskolar|kahit|"
+    r"kapag|kung|yung|iyong|naman|talaga|salamat|k[au]musta|magandang|paalam|mga)\b|"
+    r"\bpo\b(?![\s.-]*box\b)|"
+    r"\b(?:ang|ng|sa)\s+(?:mga|dost|sei|stipend|gwa|deadline|requirements?|jlss|ugs|"
+    r"erdt|asthrdp|cbpsme|strand|fgs|pilipinas|college|shs)\b|"
+    r"\bba\s+(?:ako|ang|ito|yun|yan|silang|kayo|tayo)\b)",
     re.IGNORECASE,
 )
+
+
+def detect_response_language(text: str) -> ResponseLanguage:
+    """Detect whether the latest user message should be answered in English or Taglish."""
+    return "taglish" if _TAGLISH_RE.search(text) else "en"
+
 
 _HISTORICAL_RE = re.compile(
     r"\b(?:previous|past|last\s+year|history|historical|changed|increase[ds]?|compared\s+to\s+202\d)\b",
@@ -156,9 +170,9 @@ class _LLMPlanOutput(BaseModel):
     include_historical: bool = False
 
 
-_PLANNER_SYSTEM_PROMPT = """You are the query planner for DOST-GPT, an official assistant strictly
-for DOST-SEI (Department of Science and Technology - Science Education Institute) scholarships in
-the Philippines.
+_PLANNER_SYSTEM_PROMPT = """You are the query planner for Aiko (DOST-GPT), an official assistant
+strictly for DOST-SEI (Department of Science and Technology - Science Education Institute)
+scholarships in the Philippines.
 
 Analyze the user's latest message (and conversation history if provided) and output a JSON plan:
 1. `intent`:
@@ -263,7 +277,7 @@ def plan_query(
     clean_history = sanitize_history(history)
     detected_programs = detect_programs(cleaned)
     has_domain_signal = bool(_DOST_DOMAIN_RE.search(cleaned)) or bool(detected_programs)
-    is_taglish = bool(_TAGLISH_RE.search(cleaned))
+    is_taglish = detect_response_language(cleaned) == "taglish"
     _year, include_historical = detect_temporal_scope(cleaned)
 
     # Tier 0.5: Zero-cost broad catalog overview ("compare all scholarship programs")
