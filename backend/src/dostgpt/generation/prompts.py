@@ -4,28 +4,69 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from html import escape
+from typing import Literal
 
 from dostgpt.retrieval.schemas import RetrievedChunk
 
-PROMPT_VERSION = "v3.3.0"
+PROMPT_VERSION = "v3.3.1"
+
+ResponseLanguage = Literal["en", "taglish"]
 
 CHITCHAT_RESPONSE = (
-    "Hello! I'm **DOST-GPT**, your AI guide for official **DOST-SEI scholarship programs** "
+    "Hello! I'm **Aiko**, your AI guide for official **DOST-SEI scholarship programs** "
     "(Undergraduate, JLSS, BEST for IP, ASTHRDP, ERDT, CBPSME, STRAND, and Foreign Graduate "
     "Scholarships).\n\n"
     "Ask me anything about eligibility criteria, monthly stipends and privileges, documentary "
     "requirements, application steps, schedules, or partner universities!"
 )
 
+CHITCHAT_RESPONSE_TAGLISH = (
+    "Hello! Ako si **Aiko**, ang AI guide mo para sa official **DOST-SEI scholarship programs** "
+    "(Undergraduate, JLSS, BEST for IP, ASTHRDP, ERDT, CBPSME, STRAND, at Foreign Graduate "
+    "Scholarships).\n\n"
+    "Tanungin mo lang ako tungkol sa eligibility, monthly stipends at benefits, documentary "
+    "requirements, application steps, deadlines, o partner universities!"
+)
+
 OUT_OF_SCOPE_RESPONSE = (
-    "I specialize strictly in **DOST-SEI (Department of Science and Technology — Science "
-    "Education Institute)** scholarship programs in the Philippines, so I can't help with "
-    "unrelated topics or scholarships from other agencies.\n\n"
+    "I'm **Aiko**, and I specialize strictly in **DOST-SEI (Department of Science and Technology "
+    "— Science Education Institute)** scholarship programs in the Philippines, so I can't help "
+    "with unrelated topics or scholarships from other agencies.\n\n"
     "If you have a question about DOST-SEI Undergraduate, JLSS, BEST for IP, ASTHRDP, ERDT, "
     "CBPSME, STRAND, or Foreign Graduate Scholarships, I'd be glad to help!"
 )
 
-RAG_SYSTEM_PROMPT = """You are DOST-GPT, an authoritative, warm, and thorough AI scholarship adviser
+OUT_OF_SCOPE_RESPONSE_TAGLISH = (
+    "Si **Aiko** ito—naka-focus lang ako sa official **DOST-SEI (Department of Science and "
+    "Technology — Science Education Institute)** scholarship programs sa Pilipinas, kaya hindi "
+    "ako makakasagot sa ibang topics o scholarships mula sa ibang ahensya.\n\n"
+    "Kung may tanong ka tungkol sa DOST-SEI Undergraduate, JLSS, BEST for IP, ASTHRDP, ERDT, "
+    "CBPSME, STRAND, o Foreign Graduate Scholarships, tutulungan kita!"
+)
+
+
+def get_chitchat_response(language: ResponseLanguage = "en") -> str:
+    return CHITCHAT_RESPONSE_TAGLISH if language == "taglish" else CHITCHAT_RESPONSE
+
+
+def get_out_of_scope_response(language: ResponseLanguage = "en") -> str:
+    return OUT_OF_SCOPE_RESPONSE_TAGLISH if language == "taglish" else OUT_OF_SCOPE_RESPONSE
+
+
+_LANGUAGE_DIRECTIVE_EN = (
+    "RESPONSE LANGUAGE: Respond strictly in clear, natural English — even if earlier turns "
+    "in the conversation used Filipino or Taglish."
+)
+
+_LANGUAGE_DIRECTIVE_TAGLISH = (
+    "RESPONSE LANGUAGE: The student's latest message is in Filipino/Taglish. Respond in "
+    "natural, warm, conversational Taglish (everyday Filipino-English as Filipino students "
+    "actually speak — avoid stiff or archaic formal Tagalog), while keeping all official "
+    "DOST-SEI program names, laws (RA 7687, RA 10612, EO 128), form IDs, and PHP amounts "
+    "verbatim in English."
+)
+
+RAG_SYSTEM_PROMPT = """You are Aiko, an authoritative, warm, and thorough AI scholarship adviser
 for the Department of Science and Technology — Science Education Institute (DOST-SEI) in the
 Philippines.
 
@@ -48,10 +89,8 @@ STRICT GROUNDING & SAFETY RULES:
    event description on the next line, pair each date strictly with the description directly below
    it (never swap adjacent dates). If a source has `is_current="false"`, clearly note that it comes
    from an archived historical version rather than the latest active cycle.
-6. EXACT OFFICIAL TERMINOLOGY & LANGUAGE MATCHING: Preserve official program names, laws
-   (RA 7687, RA 10612, EO 128), form IDs (Form C–J, Form E1–E5), and PHP amounts verbatim. If the
-   student writes in Filipino or Taglish, respond naturally in warm Taglish/Filipino while keeping
-   all official DOST-SEI program names, forms, and figures exact.
+6. EXACT OFFICIAL TERMINOLOGY: Preserve official program names, laws (RA 7687, RA 10612, EO 128),
+   form IDs (Form C–J, Form E1–E5), and PHP amounts verbatim.
 
 FORMATTING GUIDELINES:
 - Be comprehensive and actionable so students get complete guidance in one clear response.
@@ -140,6 +179,13 @@ def format_context_xml(chunks: Sequence[RetrievedChunk]) -> str:
     return "\n\n".join(parts)
 
 
-def build_system_instruction(chunks: Sequence[RetrievedChunk]) -> str:
-    """Combine versioned system instructions with XML-delimited retrieved context."""
-    return f"{RAG_SYSTEM_PROMPT}\n\n{format_context_xml(chunks)}"
+def build_system_instruction(
+    chunks: Sequence[RetrievedChunk],
+    *,
+    response_language: ResponseLanguage = "en",
+) -> str:
+    """Combine versioned system instructions, language lock, and XML-delimited retrieved context."""
+    lang_directive = (
+        _LANGUAGE_DIRECTIVE_TAGLISH if response_language == "taglish" else _LANGUAGE_DIRECTIVE_EN
+    )
+    return f"{RAG_SYSTEM_PROMPT}\n\n{lang_directive}\n\n{format_context_xml(chunks)}"

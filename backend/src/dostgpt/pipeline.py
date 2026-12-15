@@ -15,10 +15,10 @@ from dostgpt.core.config import get_settings
 from dostgpt.core.gemini import is_retryable_gemini_error
 from dostgpt.generation.llm import generate_answer, stream_answer
 from dostgpt.generation.prompts import (
-    CHITCHAT_RESPONSE,
-    OUT_OF_SCOPE_RESPONSE,
     PROMPT_VERSION,
     build_system_instruction,
+    get_chitchat_response,
+    get_out_of_scope_response,
 )
 from dostgpt.guardrails.input_guard import check_input, redact_pii
 from dostgpt.guardrails.output_guard import (
@@ -28,7 +28,7 @@ from dostgpt.guardrails.output_guard import (
 )
 from dostgpt.orchestration.cache import TTLCache
 from dostgpt.orchestration.memory import sanitize_history
-from dostgpt.orchestration.planner import plan_query
+from dostgpt.orchestration.planner import detect_response_language, plan_query
 from dostgpt.orchestration.schemas import ChatMessage, QueryPlan
 from dostgpt.retrieval.fusion import deduplicate_near_duplicates, reciprocal_rank_fusion
 from dostgpt.retrieval.reranker import PassthroughReranker
@@ -312,6 +312,7 @@ def answer_question(
                 output_tokens=0,
             )
 
+    response_language = detect_response_language(guard.sanitized_query)
     plan = plan_query(
         guard.sanitized_query,
         history=clean_history,
@@ -322,7 +323,7 @@ def answer_question(
     if plan.intent == "chitchat":
         return RAGResponse(
             trace_id=trace_id,
-            answer=CHITCHAT_RESPONSE,
+            answer=get_chitchat_response(response_language),
             intent="chitchat",
             abstained=False,
             blocked_reason=None,
@@ -337,7 +338,7 @@ def answer_question(
     if plan.intent == "out_of_scope":
         return RAGResponse(
             trace_id=trace_id,
-            answer=OUT_OF_SCOPE_RESPONSE,
+            answer=get_out_of_scope_response(response_language),
             intent="out_of_scope",
             abstained=True,
             blocked_reason="out_of_scope",
@@ -374,7 +375,10 @@ def answer_question(
         )
 
     # 5. Grounded Generation (Gemini 4 Hydrogen) + Citation Verification
-    system_instruction = build_system_instruction(retrieval.chunks)
+    system_instruction = build_system_instruction(
+        retrieval.chunks,
+        response_language=response_language,
+    )
     gen = generate_answer(
         system_instruction=system_instruction,
         question=guard.sanitized_query,
@@ -489,6 +493,7 @@ def stream_question(
             return
 
     yield {"type": "status", "stage": "planning", "label": "Understanding your question…"}
+    response_language = detect_response_language(guard.sanitized_query)
     plan = plan_query(
         guard.sanitized_query,
         history=clean_history,
@@ -497,7 +502,11 @@ def stream_question(
     )
 
     if plan.intent in ("chitchat", "out_of_scope"):
-        msg = CHITCHAT_RESPONSE if plan.intent == "chitchat" else OUT_OF_SCOPE_RESPONSE
+        msg = (
+            get_chitchat_response(response_language)
+            if plan.intent == "chitchat"
+            else get_out_of_scope_response(response_language)
+        )
         yield {
             "type": "meta",
             "trace_id": trace_id,
@@ -575,7 +584,10 @@ def stream_question(
     }
 
     yield {"type": "status", "stage": "generating", "label": "Drafting grounded answer…"}
-    system_instruction = build_system_instruction(retrieval.chunks)
+    system_instruction = build_system_instruction(
+        retrieval.chunks,
+        response_language=response_language,
+    )
     parts: list[str] = []
     prompt_tokens = 0
     output_tokens = 0
