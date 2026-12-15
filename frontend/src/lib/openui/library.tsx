@@ -8,7 +8,10 @@ import {
   ArrowUpRight,
   Calendar,
   Check,
+  Compass,
+  ExternalLink,
   Info,
+  Search,
   Sparkles,
 } from "lucide-react";
 import { z } from "zod/v4";
@@ -147,12 +150,18 @@ export const ChecklistItem = defineComponent({
       .string()
       .optional()
       .describe("Short optional pill such as 'Required', 'STEM', 'If applicable'"),
+    url: z
+      .string()
+      .optional()
+      .describe("Optional official HTTPS URL to the form or portal from retrieved sources"),
   }),
   component: ({ props, statementId }) => {
     const checklist = useContext(ChecklistContext);
     const isStreaming = useIsStreaming();
     const itemKey = statementId ?? props.label;
     const isChecked = Boolean(checklist?.checkedMap[itemKey]);
+    const safeUrl =
+      props.url && /^https?:\/\//i.test(props.url.trim()) ? props.url.trim() : null;
 
     return (
       <div
@@ -175,7 +184,7 @@ export const ChecklistItem = defineComponent({
         }`}
       >
         <span
-          className={`mt-0.5 flex h-4.5 w-4.5 h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border transition-colors ${
+          className={`mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border transition-colors ${
             isChecked
               ? "border-emerald-600 bg-emerald-600 text-white"
               : "border-slate-300 bg-white text-transparent"
@@ -197,6 +206,18 @@ export const ChecklistItem = defineComponent({
               <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10.5px] font-medium text-slate-600">
                 {props.tag}
               </span>
+            )}
+            {safeUrl && (
+              <a
+                href={safeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                className="inline-flex items-center gap-0.5 rounded-full bg-blue-50 px-2 py-0.5 text-[10.5px] font-medium text-blue-700 hover:bg-blue-100"
+              >
+                <span>Form</span>
+                <ExternalLink className="h-2.5 w-2.5" />
+              </a>
             )}
             <CitationBadges citations={props.citations} />
           </div>
@@ -403,6 +424,7 @@ export const ProgramComparison = defineComponent({
   }),
   component: ({ props, renderNode }) => {
     const isStreaming = useIsStreaming();
+    const [filterText, setFilterText] = useState("");
     const rawCols = (props.columns ?? []).filter(
       (c): c is string => typeof c === "string" && c.trim().length > 0,
     );
@@ -429,14 +451,44 @@ export const ProgramComparison = defineComponent({
     }
 
     const expectedValueCols = Math.max(0, headers.length - 1);
+    const query = filterText.trim().toLowerCase();
+    const visibleRows = query
+      ? rows.filter((row) => {
+          const node = row as
+            | { props?: { metric?: string; values?: string[] } }
+            | null
+            | undefined;
+          const haystack = [
+            node?.props?.metric ?? "",
+            ...(Array.isArray(node?.props?.values) ? node.props.values : []),
+          ]
+            .join(" ")
+            .toLowerCase();
+          return haystack.includes(query);
+        })
+      : rows;
 
     return (
       <ComparisonColumnsContext.Provider value={expectedValueCols}>
         <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white/95">
-          <div className="border-b border-slate-200/75 bg-slate-50/70 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/75 bg-slate-50/70 px-4 py-3">
             <h4 className="text-[14.5px] font-semibold tracking-tight text-slate-950">
               {props.title}
             </h4>
+            {rows.length >= 5 && (
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={filterText}
+                  onChange={(e) => setFilterText(e.target.value)}
+                  disabled={isStreaming}
+                  placeholder="Filter rows..."
+                  aria-label="Filter comparison rows"
+                  className="w-40 rounded-full border border-slate-200 bg-white py-1 pl-7 pr-3 text-[12px] text-slate-700 placeholder:text-slate-400 focus:border-blue-400 focus:outline-none sm:w-48"
+                />
+              </div>
+            )}
           </div>
           <div className="overflow-x-auto">
             <table className="min-w-full border-collapse text-left text-[13.5px]">
@@ -453,9 +505,20 @@ export const ProgramComparison = defineComponent({
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row, idx) => (
-                  <React.Fragment key={idx}>{renderNode(row)}</React.Fragment>
-                ))}
+                {visibleRows.length > 0 ? (
+                  visibleRows.map((row, idx) => (
+                    <React.Fragment key={idx}>{renderNode(row)}</React.Fragment>
+                  ))
+                ) : (
+                  <tr>
+                    <td
+                      colSpan={Math.max(1, headers.length)}
+                      className="px-4 py-4 text-center text-[13px] text-slate-400"
+                    >
+                      No matching rows for &ldquo;{filterText}&rdquo;.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
@@ -549,6 +612,282 @@ export const FollowUpChips = defineComponent({
   },
 });
 
+export const CourseDirectory = defineComponent({
+  name: "CourseDirectory",
+  description:
+    "Searchable directory of DOST-SEI priority S&T degree courses or consortium partner universities.",
+  props: z.object({
+    title: z.string().describe("Directory heading, e.g. 'ASTHRDP Partner Universities'"),
+    items: z
+      .array(z.string())
+      .describe("List of priority courses or partner university names"),
+    citations: z
+      .array(z.number().int().positive())
+      .optional()
+      .describe("1-based source numbers backing this directory"),
+    subtitle: z.string().optional().describe("Optional scope note"),
+  }),
+  component: ({ props }) => {
+    const isStreaming = useIsStreaming();
+    const [search, setSearch] = useState("");
+    const allItems = (props.items ?? []).filter((s) => typeof s === "string" && s.trim().length > 0);
+    const q = search.trim().toLowerCase();
+    const filtered = q ? allItems.filter((item) => item.toLowerCase().includes(q)) : allItems;
+
+    return (
+      <section className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4">
+        <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h4 className="text-[14.5px] font-semibold tracking-tight text-slate-950">
+                {props.title}
+              </h4>
+              <CitationBadges citations={props.citations} />
+            </div>
+            {props.subtitle && (
+              <p className="mt-0.5 text-[12.5px] text-slate-500">{props.subtitle}</p>
+            )}
+          </div>
+          <span className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] font-medium text-slate-600 ring-1 ring-slate-200/80">
+            {filtered.length}/{allItems.length}
+          </span>
+        </div>
+
+        <div className="relative mb-3">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            disabled={isStreaming}
+            placeholder="Filter courses or universities..."
+            aria-label="Filter courses or universities"
+            className="w-full rounded-xl border border-slate-200/90 bg-white py-2 pl-8 pr-3 text-[13px] text-slate-800 placeholder:text-slate-400 focus:border-blue-400 focus:outline-none"
+          />
+        </div>
+
+        {filtered.length > 0 ? (
+          <div className="flex max-h-56 flex-wrap gap-1.5 overflow-y-auto pr-1">
+            {filtered.map((item, idx) => (
+              <span
+                key={idx}
+                className="inline-flex items-center rounded-lg border border-slate-200/80 bg-white px-2.5 py-1 text-[12.5px] text-slate-700"
+              >
+                {item}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <p className="py-3 text-center text-[12.5px] text-slate-400">
+            No matches for &ldquo;{search}&rdquo;.
+          </p>
+        )}
+      </section>
+    );
+  },
+});
+
+type ScreenerLevel =
+  | "g12_stem"
+  | "g12_nonstem_top5"
+  | "college_2nd_yr"
+  | "grad_stem"
+  | "educator";
+
+const SCREENER_LEVELS: { id: ScreenerLevel; label: string }[] = [
+  { id: "g12_stem", label: "Grade 12 (STEM)" },
+  { id: "g12_nonstem_top5", label: "Grade 12 (Non-STEM Top 5%)" },
+  { id: "college_2nd_yr", label: "Regular 2nd-Year College" },
+  { id: "grad_stem", label: "BS / MS Graduate (S&T / Eng'g)" },
+  { id: "educator", label: "Science / Math Teacher or Faculty" },
+];
+
+export const EligibilityScreener = defineComponent({
+  name: "EligibilityScreener",
+  description:
+    "Interactive DOST-SEI scholarship matcher letting students select their academic level, citizenship, and IP status to discover matching scholarship programs.",
+  props: z.object({
+    title: z.string().describe("Screener heading, e.g. 'Find Your Matching DOST-SEI Scholarship'"),
+    citations: z
+      .array(z.number().int().positive())
+      .optional()
+      .describe("1-based source numbers backing the eligibility guidance"),
+    subtitle: z.string().optional().describe("Optional short helper note"),
+  }),
+  component: ({ props }) => {
+    const { onPromptSelect } = useContext(OpenUIInteractionContext);
+    const isStreaming = useIsStreaming();
+    const [level, setLevel] = useState<ScreenerLevel>("g12_stem");
+    const [filipino, setFilipino] = useState(true);
+    const [isIp, setIsIp] = useState(false);
+
+    const matches = useMemo(() => {
+      if (!filipino) {
+        return [] as { name: string; note: string; prompt: string }[];
+      }
+      const list: { name: string; note: string; prompt: string }[] = [];
+      if (level === "g12_stem" || level === "g12_nonstem_top5") {
+        list.push({
+          name: "S&T Undergraduate Scholarships (RA 7687 & Merit)",
+          note: "For graduating/past Grade 12 students with no prior college units.",
+          prompt: "What are the complete eligibility rules, forms, and benefits for the DOST S&T Undergraduate Scholarship?",
+        });
+        if (isIp) {
+          list.push({
+            name: "BEST for IP Scholarship Program (NVSU)",
+            note: "For NCIP-recognized Indigenous Peoples incoming freshmen at NVSU (household income ≤ PHP 400,000/yr).",
+            prompt: "Tell me about the BEST for IP Scholarship Program eligibility, priority courses, and requirements.",
+          });
+        }
+      } else if (level === "college_2nd_yr") {
+        list.push({
+          name: "Junior Level Science Scholarships — JLSS (Merit, RA 7687, RA 10612)",
+          note: "For regular 2nd-year college students in priority S&T courses with GWA ≥ 83% and no failing/conditional marks.",
+          prompt: "What are the eligibility requirements, GWA cutoff, and benefits of the JLSS scholarship?",
+        });
+      } else if (level === "grad_stem") {
+        list.push(
+          {
+            name: "ASTHRDP (MS / PhD in Sciences)",
+            note: "Full-time graduate studies at NSC consortium universities (age ≤ 50).",
+            prompt: "What are the eligibility requirements, partner universities, and stipends for ASTHRDP?",
+          },
+          {
+            name: "ERDT (MS / PhD in Engineering)",
+            note: "Full-time graduate engineering studies at ERDT consortium universities (age ≤ 50).",
+            prompt: "What are the eligibility criteria, benefits, and partner universities for ERDT?",
+          },
+          {
+            name: "STRAND (Regional Graduate S&T)",
+            note: "Graduate STEM degrees at regional STRAND delivering universities (age ≤ 50).",
+            prompt: "Explain STRAND 1, STRAND 2, and STRAND-N graduate scholarships.",
+          },
+          {
+            name: "Foreign Graduate Scholarships (FGS)",
+            note: "Specialized MS/PhD abroad (including USask, UAlberta, France Excellence; age ≤ 50).",
+            prompt: "What are the eligibility requirements and partner programs under DOST Foreign Graduate Scholarships?",
+          },
+        );
+      } else if (level === "educator") {
+        list.push(
+          {
+            name: "CBPSME (MS / PhD in Science & Math Education)",
+            note: "For qualified S&T teachers, DepEd personnel, and TEI faculty at NCGSME universities (full-time & UPOU part-time).",
+            prompt: "What are the CBPSME eligibility requirements, DepEd rules, and benefits?",
+          },
+          {
+            name: "STRAND (Faculty Development in Regions)",
+            note: "Strengthens faculty profiles in regional universities pursuing graduate STEM degrees.",
+            prompt: "What are the eligibility criteria and privileges for STRAND faculty applicants?",
+          },
+        );
+      }
+      return list;
+    }, [level, filipino, isIp]);
+
+    return (
+      <section className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4">
+        <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Compass className="h-4 w-4 text-blue-600" />
+              <h4 className="text-[14.5px] font-semibold tracking-tight text-slate-950">
+                {props.title}
+              </h4>
+              <CitationBadges citations={props.citations} />
+            </div>
+            {props.subtitle && (
+              <p className="mt-0.5 text-[12.5px] text-slate-500">{props.subtitle}</p>
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          <div>
+            <div className="mb-1.5 text-[11.5px] font-semibold uppercase tracking-wider text-slate-500">
+              1. Academic Profile
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {SCREENER_LEVELS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={isStreaming}
+                  onClick={() => setLevel(opt.id)}
+                  className={`rounded-full px-3 py-1 text-[12px] font-medium transition-colors ${
+                    level === opt.id
+                      ? "bg-blue-600 text-white shadow-xs"
+                      : "border border-slate-200/90 bg-white text-slate-700 hover:border-blue-300"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 text-[12.5px] text-slate-700">
+            <label className="inline-flex cursor-pointer items-center gap-2 select-none">
+              <input
+                type="checkbox"
+                checked={filipino}
+                disabled={isStreaming}
+                onChange={(e) => setFilipino(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              />
+              <span>Filipino citizen</span>
+            </label>
+            {(level === "g12_stem" || level === "g12_nonstem_top5") && (
+              <label className="inline-flex cursor-pointer items-center gap-2 select-none">
+                <input
+                  type="checkbox"
+                  checked={isIp}
+                  disabled={isStreaming}
+                  onChange={(e) => setIsIp(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                />
+                <span>NCIP-recognized Indigenous Peoples (IP)</span>
+              </label>
+            )}
+          </div>
+
+          <div className="space-y-2 border-t border-slate-200/75 pt-3">
+            <div className="text-[11.5px] font-semibold uppercase tracking-wider text-slate-500">
+              Matching DOST-SEI Programs ({matches.length})
+            </div>
+            {matches.length === 0 ? (
+              <p className="rounded-xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-2.5 text-[12.5px] text-amber-900">
+                All DOST-SEI scholarships require Filipino citizenship (natural-born for undergraduate programs).
+              </p>
+            ) : (
+              matches.map((m) => (
+                <div
+                  key={m.name}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-white p-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[13.5px] font-semibold text-slate-900">{m.name}</div>
+                    <p className="mt-0.5 text-[12px] text-slate-500">{m.note}</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isStreaming}
+                    onClick={() => onPromptSelect?.(m.prompt)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-blue-200 bg-blue-50/70 px-2.5 py-1 text-[11.5px] font-medium text-blue-700 transition-colors hover:bg-blue-600 hover:text-white"
+                  >
+                    <span>Explore</span>
+                    <ArrowUpRight className="h-3 w-3" />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </section>
+    );
+  },
+});
+
 /* -------------------------------------------------------------------------- */
 /* Root Container & Library Registry                                          */
 /* -------------------------------------------------------------------------- */
@@ -558,6 +897,8 @@ const WidgetUnion = z.union([
   DeadlineTimeline.ref,
   EligibilityChecklist.ref,
   ProgramComparison.ref,
+  CourseDirectory.ref,
+  EligibilityScreener.ref,
   InfoCallout.ref,
   FollowUpChips.ref,
 ]);
@@ -595,6 +936,8 @@ export const dostOpenUILibrary = createLibrary({
     ChecklistItem,
     ProgramComparison,
     ComparisonRow,
+    CourseDirectory,
+    EligibilityScreener,
     InfoCallout,
     FollowUpChips,
   ],
