@@ -180,3 +180,40 @@ def test_hybrid_retrieve_enforces_scd2_current_and_historical_filters(db_session
         reranker=PassthroughReranker(),
     )
     assert any("PHP 7,000" in c.content for c in res_hist.chunks)
+
+
+def test_comparison_retrieval_invokes_stage2_reranker_once_and_balances_programs(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collections.abc import Sequence
+
+    import dostgpt.pipeline as pipeline_mod
+    from dostgpt.orchestration.planner import plan_query
+
+    rerank_calls = 0
+
+    class _CountingReranker:
+        name = "counting_test"
+
+        def rerank(
+            self,
+            query: str,
+            candidates: Sequence[RetrievedChunk],
+            *,
+            top_n: int,
+        ) -> list[RetrievedChunk]:
+            nonlocal rerank_calls
+            rerank_calls += 1
+            return PassthroughReranker().rerank(query, candidates, top_n=top_n)
+
+    monkeypatch.setattr(pipeline_mod, "get_default_reranker", lambda _b: _CountingReranker())
+    plan = plan_query("Compare monthly stipend of DOST Undergraduate vs JLSS")
+    result = pipeline_mod._execute_retrieval(
+        db_session,
+        plan,
+        embed_query_fn=lambda _: _unit_vec(0),
+    )
+    assert rerank_calls == 1
+    progs = {c.program for c in result.chunks}
+    assert {"ugs", "jlss"} <= progs
