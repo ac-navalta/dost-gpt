@@ -613,10 +613,18 @@ def _build_openui_section(widgets: Sequence[str]) -> str:
         "brief Markdown intro with `[n]` citations) to render structured data interactively.\n"
         "- NEVER write additional Markdown prose, headings, or bullets AFTER the `openui` block.\n"
         "- NEVER duplicate the widget's rows/items in a Markdown table or list.\n"
-        "- Put one statement per line: `id = Component(...)`; line 1 MUST be "
+        "- Put ONE flat statement per line: `id = Component(arg1, arg2, ...)`; line 1 MUST be "
         "`root = WidgetGroup([...])`.\n"
-        "- Arguments are strictly POSITIONAL (never `key: value`), strings use double quotes,\n"
-        "  all variables except `root` MUST be referenced, and `citations` use 1-based IDs.\n"
+        "- ALWAYS wrap the block in ```openui ... ``` fences — NEVER output bare `root = WidgetGroup(...)`.\n"
+        "- NEVER nest `Component(...)` calls inside another call, NEVER span a statement across\n"
+        "  multiple lines, and NEVER use keyword arguments (`title=...`, `prompts=...`, `key: value`).\n"
+        "- Arguments are strictly POSITIONAL, strings use double quotes, all variables except\n"
+        "  `root` MUST be referenced, and `citations` use 1-based IDs. Example:\n"
+        "  ```openui\n"
+        "  root = WidgetGroup([c1, f1])\n"
+        '  c1 = InfoCallout("Note", "Check the brochure.", "info", [1])\n'
+        '  f1 = FollowUpChips(["What are the deadlines?", "What are the stipends?"])\n'
+        "  ```\n"
         f"- Allowed widgets for this turn inside `WidgetGroup`: {allowed_names}\n"
         f"{sigs}"
     )
