@@ -471,7 +471,7 @@ export default function HomePage() {
             }}
             className={`relative z-10 w-full px-4 sm:px-6 ${
               hasStarted
-                ? "-mt-8 bg-gradient-to-t from-[#FBFBFD] via-[#FBFBFD]/94 to-transparent pb-5 pt-8 sm:pb-7"
+                ? "-mt-8 bg-gradient-to-t from-[#FBFBFD] via-[#FBFBFD]/94 to-transparent pb-3.5 pt-8 sm:pb-4"
                 : ""
             }`}
           >
@@ -519,6 +519,16 @@ export default function HomePage() {
                 }
                 autoFocus
               />
+
+              <motion.p
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: 0.32, duration: 0.45 }}
+                className="mt-2.5 text-center text-[11.5px] leading-snug text-slate-400/80 select-none"
+              >
+                Aiko is an AI and can make mistakes. Please double-check
+                important details with official DOST-SEI sources.
+              </motion.p>
             </div>
           </motion.div>
 
