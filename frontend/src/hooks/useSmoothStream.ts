@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { canonicalizeHybridContent } from "@/lib/openui/parser";
 
 interface RevealStep {
   endIndex: number;
@@ -224,9 +225,12 @@ export function useSmoothStream(
     }
     revealedTargetRef.current = targetText;
 
-    const steps = tokenizeForReveal(targetText);
+    // Normalize any unfenced/multiline/kwarg `root = WidgetGroup(...)` blocks into
+    // canonical flat fenced ```openui form so raw code never reveals as text.
+    const revealText = canonicalizeHybridContent(targetText) || targetText;
+    const steps = tokenizeForReveal(revealText);
     if (steps.length === 0) {
-      setDisplayedText(targetText);
+      setDisplayedText(revealText);
       setIsRevealing(false);
       return;
     }
@@ -245,14 +249,14 @@ export function useSmoothStream(
     // Reveal token 0 immediately so there's zero blank gap when the loader exits
     const first = steps[0];
     setDisplayedText(
-      first.endIndex >= targetText.length
-        ? targetText
-        : closeTrailingBold(targetText.slice(0, first.endIndex)),
+      first.endIndex >= revealText.length
+        ? revealText
+        : closeTrailingBold(revealText.slice(0, first.endIndex)),
     );
     stepIdx = 1;
 
     if (stepIdx >= steps.length) {
-      setDisplayedText(targetText);
+      setDisplayedText(revealText);
       settleTimerRef.current = window.setTimeout(() => {
         setIsRevealing(false);
       }, SETTLE_TAIL_MS);
@@ -277,16 +281,16 @@ export function useSmoothStream(
 
       if (advanced) {
         const end = steps[stepIdx - 1].endIndex;
-        if (end >= targetText.length) {
-          setDisplayedText(targetText);
+        if (end >= revealText.length) {
+          setDisplayedText(revealText);
         } else {
-          setDisplayedText(closeTrailingBold(targetText.slice(0, end)));
+          setDisplayedText(closeTrailingBold(revealText.slice(0, end)));
         }
       }
 
       if (stepIdx >= steps.length) {
         rafRef.current = 0;
-        setDisplayedText(targetText);
+        setDisplayedText(revealText);
         // Let the final revealed token finish its smooth slide/unblur before settling
         settleTimerRef.current = window.setTimeout(() => {
           settleTimerRef.current = 0;
