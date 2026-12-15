@@ -17,5 +17,25 @@ services:
       timeout: 5s
       retries: 5
 
+  # Start full containerized stack via: docker compose --profile full up --build
+  api:
+    profiles: ["full"]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: dostgpt-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://dostgpt:dostgpt@postgres:5432/dostgpt
+      CORS_ORIGINS: http://localhost:3000
+      PORT: 7860
+    ports:
+      - "7860:7860"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
 volumes:
   pgdata:
