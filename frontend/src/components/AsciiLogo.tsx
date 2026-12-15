@@ -2,123 +2,51 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
+import {
+  applyBootReveal,
+  clamp,
+  morphGrids,
+  STEM_SCENES,
+} from "@/components/asciiScenes";
 
 /**
- * Living ASCII Orbital Crest inspired by DOST's four-ring emblem.
+ * Living Pure-ASCII STEM Morphing Hero Emblem for Aiko.
  *
- * Uses a real-time signed-distance orbital field mapped onto crisp monospace
- * characters:
- * - On boot, characters smoothly decode from soft shimmer noise into the crest.
- * - While idle, a subtle luminous wave breathes and orbits through the glyphs.
- * - Pointer hover sends a delicate ripple across nearby characters.
- * - Automatically respects `prefers-reduced-motion`.
+ * Continuously animates and fluidly particle-morphs through 10 pure 7-bit ASCII
+ * science, technology, engineering, and mathematics sculptures in an infinite loop:
+ *   Atom -> Cell -> DNA -> Protein -> Leaf -> Flask -> Microscope -> Telescope -> Rocket -> Math -> Atom
+ *
+ * - Clicking the emblem smoothly triggers an immediate morph to the next sculpture.
+ * - Pointer movement gently tilts the 3D/parallax perspective.
+ * - Strictly printable 7-bit ASCII characters (0x20..0x7E) — zero Unicode glyphs.
+ * - Respects `prefers-reduced-motion` (shows crisp static 3D Atom).
  */
 
-const COLS = 29;
-const ROWS = 11;
+const HOLD_SEC = 3.4;
+const MORPH_SEC = 0.95;
 
-// Ordered density ramp from faint space to crisp core sparkle
-const RAMP = [" ", "·", "·", ":", "+", "*", "◦", "○", "◎", "✦"];
-const DECODE_GLYPHS = ["·", ":", "+", "*", "◦", "○", "/", "\\", "-", "~"];
-
-interface CellData {
-  char: string;
-  intensity: number; // 0..1
-  isAccent: boolean;
-}
-
-function clamp(v: number, min: number, max: number): number {
-  return v < min ? min : v > max ? max : v;
-}
-
-function evaluateField(
-  col: number,
-  row: number,
-  time: number,
-  reveal: number,
-  pointer: { x: number; y: number } | null,
-): CellData {
-  // Normalized coordinates centered at (0, 0), corrected for monospace aspect ratio (~0.52)
-  const nx = ((col - (COLS - 1) / 2) / ((COLS - 1) / 2)) * 1.45;
-  const ny = ((row - (ROWS - 1) / 2) / ((ROWS - 1) / 2)) * 1.15;
-
-  const r = Math.hypot(nx, ny);
-  const angle = Math.atan2(ny, nx);
-
-  // Subtle slow rotation for the four interlocking orbital lobes (DOST-inspired crest)
-  const rot = time * 0.42;
-  const cosR = Math.cos(rot);
-  const sinR = Math.sin(rot);
-  const rx = nx * cosR - ny * sinR;
-  const ry = nx * sinR + ny * cosR;
-
-  // 4 interlocking circle centers at (±0.42, 0) and (0, ±0.42)
-  const offset = 0.43 + Math.sin(time * 1.3) * 0.03;
-  const ringRadius = 0.47;
-  const d1 = Math.abs(Math.hypot(rx - offset, ry) - ringRadius);
-  const d2 = Math.abs(Math.hypot(rx + offset, ry) - ringRadius);
-  const d3 = Math.abs(Math.hypot(rx, ry - offset) - ringRadius);
-  const d4 = Math.abs(Math.hypot(rx, ry + offset) - ringRadius);
-  const minRingDist = Math.min(d1, d2, d3, d4);
-
-  // Crisp ring glow
-  const ringField = Math.exp(-Math.pow(minRingDist / 0.145, 2));
-
-  // Center luminous core
-  const coreField = Math.exp(-Math.pow(r / 0.24, 2)) * (0.85 + 0.15 * Math.sin(time * 2.2));
-
-  // Orbiting highlight pulse sweeping gently around the crest
-  const orbitWave = 0.5 + 0.5 * Math.cos(angle * 2 - time * 1.85);
-  const shimmer = 0.72 + 0.28 * orbitWave;
-
-  // Interactive pointer ripple
-  let hoverBoost = 0;
-  if (pointer) {
-    const dx = nx - pointer.x;
-    const dy = ny - pointer.y;
-    const pd = Math.hypot(dx, dy);
-    hoverBoost = Math.exp(-Math.pow(pd / 0.42, 2)) * 0.45;
-  }
-
-  let raw = Math.max(ringField * shimmer, coreField) + hoverBoost * (ringField + 0.25);
-
-  // Clip faint outer corners so silhouette stays airy & sculpted
-  const radialFade = clamp(1 - Math.max(0, r - 0.92) / 0.36, 0, 1);
-  raw *= radialFade;
-
-  // Boot-up center-outward decode reveal
-  const distNorm = clamp(r / 1.15, 0, 1);
-  const cellReveal = clamp((reveal * 1.45 - distNorm * 0.65) / 0.45, 0, 1);
-
-  if (cellReveal <= 0.02 || raw < 0.12) {
-    return { char: " ", intensity: 0, isAccent: false };
-  }
-
-  const intensity = clamp(raw * cellReveal, 0, 1);
-
-  // During decode phase, briefly cycle ASCII glyphs before locking to field density
-  let char: string;
-  if (cellReveal < 0.85) {
-    const hash = Math.abs(
-      Math.floor(Math.sin(col * 12.9898 + row * 78.233 + Math.floor(time * 16)) * 43758.5453),
-    );
-    char = DECODE_GLYPHS[hash % DECODE_GLYPHS.length];
-  } else {
-    const idx = clamp(Math.floor(intensity * (RAMP.length - 1)), 0, RAMP.length - 1);
-    char = RAMP[idx];
-  }
-
-  // Highlight core and orbital peak in DOST cobalt accent
-  const isAccent = coreField > 0.46 || (ringField > 0.72 && orbitWave > 0.76) || hoverBoost > 0.22;
-
-  return { char, intensity, isAccent };
+interface CycleState {
+  fromIdx: number;
+  toIdx: number;
+  morphProgress: number; // 0 = holding fromIdx, 0..1 = morphing to toIdx
+  phaseElapsed: number;
 }
 
 export function AsciiLogo() {
   const [time, setTime] = useState(0);
   const [reveal, setReveal] = useState(0);
   const [reducedMotion, setReducedMotion] = useState(false);
-  const pointerRef = useRef<{ x: number; y: number } | null>(null);
+
+  const cycleRef = useRef<CycleState>({
+    fromIdx: 0,
+    toIdx: 1,
+    morphProgress: 0,
+    phaseElapsed: 0,
+  });
+  const [activeLabel, setActiveLabel] = useState(STEM_SCENES[0].label);
+
+  const targetPointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const smoothPointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -132,23 +60,54 @@ export function AsciiLogo() {
   useEffect(() => {
     if (reducedMotion) {
       setReveal(1);
-      setTime(0.6);
+      setTime(0.8);
       return;
     }
 
     let rafId = 0;
     let start: number | null = null;
     let lastRender = 0;
-    const targetFrameMs = 1000 / 26; // crisp 26fps kinetic ASCII cadence
+    const targetFrameMs = 1000 / 28; // crisp 28fps kinetic ASCII motion
 
     const tick = (now: number) => {
-      if (start === null) start = now;
-      if (now - lastRender >= targetFrameMs) {
-        const elapsed = (now - start) / 1000;
-        setTime(elapsed);
-        setReveal(clamp(elapsed / 0.95, 0, 1));
+      if (start === null) {
+        start = now;
         lastRender = now;
       }
+
+      if (now - lastRender >= targetFrameMs) {
+        const dt = Math.min((now - lastRender) / 1000, 0.08);
+        const elapsed = (now - start) / 1000;
+
+        // Smooth pointer parallax lerp
+        smoothPointerRef.current.x +=
+          (targetPointerRef.current.x - smoothPointerRef.current.x) * 0.14;
+        smoothPointerRef.current.y +=
+          (targetPointerRef.current.y - smoothPointerRef.current.y) * 0.14;
+
+        // Advance STEM cycle state machine (hold -> particle morph -> next scene)
+        const c = cycleRef.current;
+        if (c.morphProgress > 0) {
+          c.morphProgress += dt / MORPH_SEC;
+          if (c.morphProgress >= 1) {
+            c.fromIdx = c.toIdx;
+            c.toIdx = (c.fromIdx + 1) % STEM_SCENES.length;
+            c.morphProgress = 0;
+            c.phaseElapsed = 0;
+            setActiveLabel(STEM_SCENES[c.fromIdx].label);
+          }
+        } else {
+          c.phaseElapsed += dt;
+          if (c.phaseElapsed >= HOLD_SEC) {
+            c.morphProgress = 0.001;
+          }
+        }
+
+        setTime(elapsed);
+        setReveal(clamp(elapsed / 0.85, 0, 1));
+        lastRender = now;
+      }
+
       rafId = requestAnimationFrame(tick);
     };
 
@@ -157,27 +116,53 @@ export function AsciiLogo() {
   }, [reducedMotion]);
 
   const rows = useMemo(() => {
-    const grid: CellData[][] = [];
-    for (let r = 0; r < ROWS; r++) {
-      const line: CellData[] = [];
-      for (let c = 0; c < COLS; c++) {
-        line.push(evaluateField(c, r, time, reveal, pointerRef.current));
-      }
-      grid.push(line);
+    const pointer = smoothPointerRef.current;
+    const c = cycleRef.current;
+
+    const fromGrid = STEM_SCENES[c.fromIdx].render(time, pointer);
+    let grid = fromGrid;
+
+    if (c.morphProgress > 0) {
+      const toGrid = STEM_SCENES[c.toIdx].render(time, pointer);
+      grid = morphGrids(fromGrid, toGrid, c.morphProgress, time);
     }
-    return grid;
+
+    return applyBootReveal(grid, reveal, time);
   }, [time, reveal]);
 
   function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const x = ((e.clientX - rect.left) / rect.width - 0.5) * 2.9;
-    const y = ((e.clientY - rect.top) / rect.height - 0.5) * 2.3;
-    pointerRef.current = { x, y };
+    const x = clamp(((e.clientX - rect.left) / rect.width - 0.5) * 2, -1, 1);
+    const y = clamp(((e.clientY - rect.top) / rect.height - 0.5) * 2, -1, 1);
+    targetPointerRef.current = { x, y };
   }
 
   function handlePointerLeave() {
-    pointerRef.current = null;
+    targetPointerRef.current = { x: 0, y: 0 };
+  }
+
+  function handleClickAdvance() {
+    if (reducedMotion) {
+      const next = (cycleRef.current.fromIdx + 1) % STEM_SCENES.length;
+      cycleRef.current.fromIdx = next;
+      cycleRef.current.toIdx = (next + 1) % STEM_SCENES.length;
+      setActiveLabel(STEM_SCENES[next].label);
+      setTime((t) => t + 0.01);
+      return;
+    }
+
+    const c = cycleRef.current;
+    if (c.morphProgress === 0) {
+      c.morphProgress = 0.001;
+      c.phaseElapsed = HOLD_SEC;
+    } else {
+      // If clicked mid-morph, smoothly advance target by one
+      c.fromIdx = c.toIdx;
+      c.toIdx = (c.fromIdx + 1) % STEM_SCENES.length;
+      c.morphProgress = 0.001;
+      setActiveLabel(STEM_SCENES[c.fromIdx].label);
+    }
   }
 
   return (
@@ -185,36 +170,46 @@ export function AsciiLogo() {
       ref={containerRef}
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
+      onClick={handleClickAdvance}
       initial={{ opacity: 0, scale: 0.92 }}
       animate={{ opacity: 1, scale: 1 }}
+      whileTap={{ scale: 0.97 }}
       transition={{ type: "spring", stiffness: 220, damping: 24 }}
-      className="relative select-none cursor-default py-1"
-      aria-label="Aiko animated ASCII emblem"
+      className="relative select-none cursor-pointer py-1"
+      aria-label={`Aiko animated pure-ASCII STEM emblem — ${activeLabel}`}
+      title={`${activeLabel} (click to morph)`}
       role="img"
     >
-      {/* Subtle ambient halo behind the ASCII crest */}
+      {/* Subtle ambient halo behind the ASCII sculpture */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 -z-10 mx-auto my-auto h-24 w-24 rounded-full bg-blue-500/[0.07] blur-2xl"
+        className="pointer-events-none absolute inset-0 -z-10 mx-auto my-auto h-24 w-28 rounded-full bg-blue-500/[0.08] blur-2xl"
       />
 
-      <pre className="font-mono text-[11px] sm:text-[12.5px] leading-[1.18] tracking-[0.14em] text-center">
+      <pre className="font-mono text-[10px] sm:text-[11.5px] leading-[1.12] tracking-[0.06em] text-center">
         {rows.map((line, rIdx) => (
           <div key={rIdx} className="whitespace-pre">
             {line.map((cell, cIdx) => {
-              if (cell.char === " ") {
+              if (cell.role === "empty" || cell.char === " ") {
                 return <span key={cIdx}> </span>;
               }
-              const opacity = 0.25 + cell.intensity * 0.75;
+
+              let colorClass = "text-slate-600";
+              if (cell.role === "bright") {
+                colorClass = "text-blue-600 font-bold";
+              } else if (cell.role === "accent") {
+                colorClass = "text-blue-500 font-medium";
+              } else if (cell.role === "structure") {
+                colorClass = "text-slate-800";
+              } else if (cell.role === "dim") {
+                colorClass = "text-slate-400";
+              }
+
               return (
                 <span
                   key={cIdx}
-                  style={{ opacity }}
-                  className={
-                    cell.isAccent
-                      ? "text-blue-600 transition-colors duration-300"
-                      : "text-slate-800 transition-colors duration-300"
-                  }
+                  style={{ opacity: cell.intensity }}
+                  className={colorClass}
                 >
                   {cell.char}
                 </span>
@@ -223,50 +218,6 @@ export function AsciiLogo() {
           </div>
         ))}
       </pre>
-    </motion.div>
-  );
-}
-
-/**
- * Miniature ASCII orbital glyph used while the assistant is retrieving / thinking
- * before the first streamed token arrives.
- */
-const THINKING_FRAMES = [
-  "· ∘ ○",
-  "∘ ○ ◎",
-  "○ ◎ ✦",
-  "◎ ✦ ○",
-  "✦ ○ ∘",
-  "○ ∘ ·",
-];
-
-export function AsciiThinking({ label }: { label?: string }) {
-  const [frame, setFrame] = useState(0);
-
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      setFrame((f) => (f + 1) % THINKING_FRAMES.length);
-    }, 150);
-    return () => window.clearInterval(id);
-  }, []);
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 4, filter: "blur(4px)" }}
-      animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-      exit={{ opacity: 0, y: -3, filter: "blur(3px)" }}
-      transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-      className="inline-flex items-center gap-2.5 py-1 text-slate-400 select-none"
-      aria-live="polite"
-    >
-      <span className="font-mono text-xs tracking-widest text-blue-600/80">
-        {THINKING_FRAMES[frame]}
-      </span>
-      {label && (
-        <span className="text-[13px] font-normal tracking-tight text-slate-400 animate-pulse">
-          {label}
-        </span>
-      )}
     </motion.div>
   );
 }
