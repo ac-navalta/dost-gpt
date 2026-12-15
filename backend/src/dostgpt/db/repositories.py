@@ -72,6 +72,19 @@ class CorpusRepository:
         self.session.flush()
         return doc
 
+    def get_active_version(self, document_id: uuid.UUID) -> DocumentVersion | None:
+        """Return the currently active SCD Type 2 version for `document_id`, if any."""
+        stmt = select(DocumentVersion).where(
+            DocumentVersion.document_id == document_id,
+            DocumentVersion.is_current.is_(True),
+        )
+        return self.session.scalar(stmt)
+
+    def touch_version_verified(self, version: DocumentVersion) -> None:
+        """Refresh `last_verified_at` when an unchanged document is re-verified."""
+        version.last_verified_at = datetime.now(UTC)
+        self.session.flush()
+
     def get_reusable_embeddings(self, chunk_hashes: Sequence[str]) -> dict[str, list[float]]:
         """Look up existing embeddings by `chunk_hash` in ONE SQL query (no N+1 loop)."""
         if not chunk_hashes:
