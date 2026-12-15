@@ -26,7 +26,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   interactiveWidget: "resizes-content",
-  themeColor: "#FBFBFD",
+  themeColor: "#FBFCFD",
 };
 
 export default function RootLayout({
@@ -39,7 +39,7 @@ export default function RootLayout({
       lang="en"
       className={`${raleway.variable} ${jetbrainsMono.variable}`}
     >
-      <body className="font-sans antialiased bg-[#FBFBFD] text-slate-900">
+      <body className="font-sans antialiased bg-[#FBFCFD] text-neutral-950">
         {children}
       </body>
     </html>

@@ -532,7 +532,7 @@ export default function HomePage() {
 
   return (
     <LayoutGroup>
-      <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#FBFBFD] text-slate-900">
+      <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#FBFCFD] text-neutral-950">
         {/* Whisper-quiet floating status panel button (top-right) */}
         <StatusPopover />
 
@@ -589,7 +589,7 @@ export default function HomePage() {
               {/* Soft top fade so scrolling messages dissolve gracefully */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 top-0 z-10 h-14 bg-gradient-to-b from-[#FBFBFD] via-[#FBFBFD]/75 to-transparent"
+                className="pointer-events-none absolute inset-x-0 top-0 z-10 h-14 bg-gradient-to-b from-[#FBFCFD] via-[#FBFCFD]/75 to-transparent"
               />
 
               {/* Pure Minimal Message Thread */}
@@ -617,7 +617,7 @@ export default function HomePage() {
               {/* Soft bottom fade so text dissolves cleanly above the composer & scroll pill */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-12 bg-gradient-to-t from-[#FBFBFD] via-[#FBFBFD]/85 to-transparent"
+                className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-12 bg-gradient-to-t from-[#FBFCFD] via-[#FBFCFD]/85 to-transparent"
               />
             </div>
           )}
