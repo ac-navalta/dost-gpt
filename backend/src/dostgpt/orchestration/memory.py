@@ -18,16 +18,38 @@ _INLINE_CITATION_RE = re.compile(r"(?:\[\d{1,2}\])+(?!\()")
 _MULTI_SPACE_RE = re.compile(r"(?<=[^\n ])[ \t]{2,}")
 _SPACE_BEFORE_PUNCT_RE = re.compile(r"[ \t]+([.,;:!?)])")
 _MARKDOWN_HEADING_RE = re.compile(r"^#{1,4}\s+(.+)$", re.MULTILINE)
+_OPENUI_FENCE_RE = re.compile(r"```(?:openui(?:-lang)?)[ \t]*\r?\n([\s\S]*?)```", re.IGNORECASE)
+_QUOTED_TEXT_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+
+def _compact_openui_blocks(text: str) -> str:
+    """Convert prior `openui` code blocks in history into concise plain text for follow-up turns."""
+
+    def _summarize(match: re.Match[str]) -> str:
+        body = match.group(1)
+        items: list[str] = []
+        for line in body.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("root =") or "FollowUpChips(" in stripped:
+                continue
+            strings = [s.replace('\\"', '"').strip() for s in _QUOTED_TEXT_RE.findall(stripped)]
+            strings = [s for s in strings if s and s not in {"info", "warning", "tip"}]
+            if strings:
+                items.append(" — ".join(strings))
+        return "\n".join(f"- {item}" for item in items)
+
+    return _OPENUI_FENCE_RE.sub(_summarize, text)
 
 
 def strip_inline_citations(text: str) -> str:
-    """Remove stale `[n]` citation indices from prior assistant replies.
+    """Remove stale `[n]` citation indices and compact `openui` blocks from prior assistant replies.
 
     Each new turn retrieves a fresh `<context>` with renumbered `<source id="1..N">`.
     Leaving old `[1]`/`[2]` indices in conversation history causes cross-turn citation
     bleed where the model reuses outdated numbers against new sources.
     """
-    cleaned = _INLINE_CITATION_RE.sub("", text)
+    cleaned = _compact_openui_blocks(text)
+    cleaned = _INLINE_CITATION_RE.sub("", cleaned)
     cleaned = _MULTI_SPACE_RE.sub(" ", cleaned)
     cleaned = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", cleaned)
     return cleaned.strip()

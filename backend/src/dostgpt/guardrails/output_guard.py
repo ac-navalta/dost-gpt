@@ -9,6 +9,9 @@ from dostgpt.retrieval.schemas import RetrievalResult
 
 _CITATION_RE = re.compile(r"\[(\d+)\]")
 _FENCED_CODE_RE = re.compile(r"(```[\s\S]*?```)")
+_OPENUI_BLOCK_RE = re.compile(r"(```(?:openui(?:-lang)?)[ \t]*\r?\n[\s\S]*?```)", re.IGNORECASE)
+_OPENUI_INT_ARRAY_RE = re.compile(r"\[(\s*\d+(?:\s*,\s*\d+)*\s*)\]")
+_OPENUI_STRING_LITERAL_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
 
 # Math delimiters: $$...$$, \[...\], \(...\), and currency-safe inline $...$
 _BLOCK_DOLLAR_MATH_RE = re.compile(r"\$\$([\s\S]+?)\$\$")
@@ -145,13 +148,30 @@ def _sanitize_segment(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", out)
 
 
+def _sanitize_openui_block(block: str) -> str:
+    """Clean accidental LaTeX or `<br>` inside double-quoted strings of an OpenUI block."""
+
+    def _clean_literal(match: re.Match[str]) -> str:
+        raw_inner = match.group(1)
+        # Skip strings without LaTeX or HTML artifacts to preserve exact escaping
+        if not any(tok in raw_inner for tok in ("$", "<br", "<sup", "<b", "<i", "&nbsp;", "\\(")):
+            return match.group(0)
+        cleaned = _sanitize_segment(raw_inner).replace("\n", " ").replace('"', '\\"')
+        return f'"{cleaned}"'
+
+    return _OPENUI_STRING_LITERAL_RE.sub(_clean_literal, block)
+
+
 def sanitize_markdown_output(text: str) -> str:
     """Normalize accidental LaTeX math and raw HTML tags in model output outside code blocks."""
     if not text:
         return ""
     segments = _FENCED_CODE_RE.split(text)
-    for idx in range(0, len(segments), 2):
-        segments[idx] = _sanitize_segment(segments[idx])
+    for idx, seg in enumerate(segments):
+        if idx % 2 == 0:
+            segments[idx] = _sanitize_segment(seg)
+        elif _OPENUI_BLOCK_RE.fullmatch(seg):
+            segments[idx] = _sanitize_openui_block(seg)
     return "".join(segments)
 
 
@@ -183,14 +203,15 @@ def build_abstention_message(query: str, *, target_programs: list[str] | None = 
 def verify_citations(answer: str, *, num_sources: int) -> CitationReport:
     """Verify every `[N]` citation marker maps to an actual retrieved source (1..num_sources).
 
-    Also normalizes accidental LaTeX math and raw HTML tags (like `<br>`) and removes
+    Also normalizes accidental LaTeX math and raw HTML tags (like `<br>`), validates
+    numeric citation arrays inside `openui` blocks without breaking syntax, and removes
     hallucinated out-of-range markers (e.g., `[9]` when only 6 sources exist) so the UI
     never renders broken citation badges or raw markup.
     """
     valid: list[int] = []
     invalid: list[int] = []
 
-    def _replace(match: re.Match[str]) -> str:
+    def _replace_markdown_cite(match: re.Match[str]) -> str:
         idx = int(match.group(1))
         if 1 <= idx <= num_sources:
             if idx not in valid:
@@ -200,10 +221,30 @@ def verify_citations(answer: str, *, num_sources: int) -> CitationReport:
             invalid.append(idx)
         return ""
 
+    def _replace_openui_cites(match: re.Match[str]) -> str:
+        nums = [int(tok.strip()) for tok in match.group(1).split(",") if tok.strip().isdigit()]
+        kept: list[str] = []
+        for idx in nums:
+            if 1 <= idx <= num_sources:
+                if idx not in valid:
+                    valid.append(idx)
+                if str(idx) not in kept:
+                    kept.append(str(idx))
+            elif idx not in invalid:
+                invalid.append(idx)
+        return f"[{', '.join(kept)}]"
+
     sanitized = sanitize_markdown_output(answer)
-    cleaned = _CITATION_RE.sub(_replace, sanitized)
-    # Collapse inline double spaces left by stripped markers without breaking list indentation
-    cleaned = re.sub(r"(?<=\S) {2,}", " ", cleaned).strip()
+    segments = _OPENUI_BLOCK_RE.split(sanitized)
+    for idx, seg in enumerate(segments):
+        if idx % 2 == 1:
+            segments[idx] = _OPENUI_INT_ARRAY_RE.sub(_replace_openui_cites, seg)
+        else:
+            part = _CITATION_RE.sub(_replace_markdown_cite, seg)
+            # Collapse inline double spaces left by stripped markers without breaking indentation
+            segments[idx] = re.sub(r"(?<=\S) {2,}", " ", part)
+
+    cleaned = "".join(segments).strip()
     valid.sort()
     invalid.sort()
 

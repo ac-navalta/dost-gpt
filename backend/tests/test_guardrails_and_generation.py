@@ -123,6 +123,29 @@ def test_sanitize_markdown_output_cleans_latex_and_html_tags() -> None:
     assert "```tex\n$4.5\\text{ cm}$\n<br>\n```" in cleaned_code
 
 
+def test_verify_citations_handles_openui_blocks_and_preserves_syntax() -> None:
+    raw = (
+        "Here are the DOST-SEI Undergraduate privileges [1].\n\n"
+        "```openui\n"
+        "root = WidgetGroup([privs])\n"
+        'privs = PrivilegeGrid("UGS Privileges", [b1, b2])\n'
+        'b1 = BenefitItem("Monthly Stipend", "PHP 8,000/month", [1, 9], '
+        '"Photo: $4.5\\\\text{ cm}$")\n'
+        'b2 = BenefitItem("Tuition", "Up to PHP 40,000/AY", [8], "Line 1<br>Line 2")\n'
+        "```"
+    )
+    report = verify_citations(raw, num_sources=3)
+    assert report.valid_citations == [1]
+    assert report.invalid_citations == [8, 9]
+    assert report.has_grounded_citations is True
+    assert "[1]" in report.cleaned_answer
+    # Out-of-range indices are removed while keeping valid OpenUI array brackets
+    assert 'b1 = BenefitItem("Monthly Stipend", "PHP 8,000/month", [1],' in report.cleaned_answer
+    assert 'b2 = BenefitItem("Tuition", "Up to PHP 40,000/AY", [],' in report.cleaned_answer
+    assert "<br>" not in report.cleaned_answer
+    assert "Line 1 Line 2" in report.cleaned_answer
+
+
 def test_gemini_ipv4_transport_and_circuit_breaker_classification() -> None:
     import httpx
     from google.genai import errors as genai_errors

@@ -90,6 +90,23 @@ def test_strip_inline_citations_spares_markdown_links() -> None:
     )
 
 
+def test_strip_inline_citations_compacts_prior_openui_blocks() -> None:
+    prior = (
+        "Here are the UGS benefits [1]:\n\n"
+        "```openui\n"
+        "root = WidgetGroup([privs, next])\n"
+        'privs = PrivilegeGrid("S&T Undergraduate Privileges", [b1])\n'
+        'b1 = BenefitItem("Monthly Living Allowance", "PHP 8,000/month", [1])\n'
+        'next = FollowUpChips(["When is the exam?"])\n'
+        "```"
+    )
+    cleaned = strip_inline_citations(prior)
+    assert "```openui" not in cleaned
+    assert "FollowUpChips" not in cleaned
+    assert "Monthly Living Allowance — PHP 8,000/month" in cleaned
+    assert "[1]" not in cleaned
+
+
 def test_sanitize_history_drops_injections_orphans_and_stale_citations() -> None:
     raw = [
         ChatMessage(role="assistant", content="Orphaned leading reply"),
