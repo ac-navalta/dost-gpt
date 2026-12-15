@@ -82,11 +82,11 @@
 .shimmer-text-subtle {
   background: linear-gradient(
     90deg,
-    #94a3b8 0%,
-    #94a3b8 36%,
+    #8896aa 0%,
+    #8896aa 36%,
     #475569 50%,
-    #94a3b8 64%,
-    #94a3b8 100%
+    #8896aa 64%,
+    #8896aa 100%
   );
   background-size: 240% 100%;
   -webkit-background-clip: text;

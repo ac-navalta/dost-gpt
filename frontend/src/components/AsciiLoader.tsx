@@ -186,10 +186,10 @@ export function AsciiLoader({
         <AnimatePresence mode="wait" initial={false}>
           <motion.span
             key={activePhrase}
-            initial={{ opacity: 0, y: 5 }}
+            initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -5 }}
-            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
             className="shimmer-text-subtle whitespace-nowrap text-[12.5px] font-normal tracking-[-0.005em]"
           >
             {activePhrase}
