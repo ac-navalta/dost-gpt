@@ -1,13 +1,17 @@
 /**
- * 10-Stage Pure 7-Bit ASCII STEM Sculpture Engine & Particle-Swarm Morph Renderer.
+ * High-Resolution 65x25 True-3D Z-Buffered Pure 7-Bit ASCII STEM Sculpture Engine.
  *
- * Strictly uses printable 7-bit ASCII characters (0x20..0x7E) on a 41x15 Z-buffered
- * framebuffer. Cycles continuously through:
+ * Every sculpture is built from real 3D geometry (surfaces of revolution, shaded
+ * spheres, tapered cylinders, 3D curves, extruded bars) with directional lighting,
+ * Z-buffer occlusion, full interactive 3D cursor orbit, and 3D particle-swarm morphing.
+ *
+ * Strictly uses printable 7-bit ASCII characters (0x20..0x7E) — zero Unicode glyphs.
+ * Cycles smoothly through:
  *   Atom -> Cell -> DNA -> Protein -> Leaf -> Flask -> Microscope -> Telescope -> Rocket -> Math -> Atom
  */
 
-export const COLS = 41;
-export const ROWS = 15;
+export const COLS = 65;
+export const ROWS = 25;
 
 export type CellRole = "empty" | "dim" | "structure" | "accent" | "bright";
 
@@ -18,22 +22,50 @@ export interface AsciiCell {
   intensity: number;
 }
 
-export interface PointerOffset {
-  x: number;
-  y: number;
+export interface PointerState {
+  x: number; // -1..1 normalized cursor offset
+  y: number; // -1..1 normalized cursor offset
+  active: boolean;
 }
 
 export interface StemScene {
   id: string;
   label: string;
-  render: (time: number, pointer: PointerOffset) => AsciiCell[][];
+  render: (time: number, pointer: PointerState) => AsciiCell[][];
 }
 
+interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+const SHADE_RAMP = [".", ",", "-", ":", ";", "=", "+", "*", "#", "%", "@"];
 const DECODE_ASCII = [".", ",", ":", "-", "=", "+", "*", "/", "\\"];
 const MORPH_SPARKS = ["*", "+", ":", ".", "/", "\\", "-", "~"];
 
+// Directional 3D key light (upper-front-right)
+const LIGHT_DIR: Vec3 = normalize3({ x: 0.45, y: -0.52, z: 0.73 });
+
 export function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
+}
+
+function normalize3(v: Vec3): Vec3 {
+  const len = Math.hypot(v.x, v.y, v.z) || 1;
+  return { x: v.x / len, y: v.y / len, z: v.z / len };
+}
+
+function dot3(a: Vec3, b: Vec3): number {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+function cross3(a: Vec3, b: Vec3): Vec3 {
+  return {
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+  };
 }
 
 function createGrid(): AsciiCell[][] {
@@ -64,941 +96,1023 @@ function plot(
     cell.char = char;
     cell.z = z;
     cell.role = role;
-    cell.intensity = clamp(intensity, 0.12, 1);
+    cell.intensity = clamp(intensity, 0.14, 1);
   }
 }
 
-/** Draw an ASCII bitmap centered at (cx, cy) with optional parallax shift. */
-function stampArt(
-  grid: AsciiCell[][],
-  lines: string[],
-  offsetX: number,
-  offsetY: number,
-  roleMap: (char: string, c: number, r: number) => { role: CellRole; intensity: number },
-  z = 0,
-): void {
-  const h = lines.length;
-  const w = Math.max(...lines.map((l) => l.length));
-  const startRow = Math.round((ROWS - h) / 2 + offsetY);
-  const startCol = Math.round((COLS - w) / 2 + offsetX);
+function rotate3D(p: Vec3, rx: number, ry: number, rz = 0): Vec3 {
+  let { x, y, z } = p;
+  if (rz !== 0) {
+    const cz = Math.cos(rz);
+    const sz = Math.sin(rz);
+    const nx = x * cz - y * sz;
+    const ny = x * sz + y * cz;
+    x = nx;
+    y = ny;
+  }
+  // Yaw around Y
+  const cy = Math.cos(ry);
+  const sy = Math.sin(ry);
+  const x1 = x * cy + z * sy;
+  const z1 = -x * sy + z * cy;
+  // Pitch around X
+  const cx = Math.cos(rx);
+  const sx = Math.sin(rx);
+  const y2 = y * cx - z1 * sx;
+  const z2 = y * sx + z1 * cx;
+  return { x: x1, y: y2, z: z2 };
+}
 
-  for (let r = 0; r < h; r++) {
-    const line = lines[r];
-    for (let c = 0; c < line.length; c++) {
-      const ch = line[c];
-      if (ch === " ") continue;
-      const { role, intensity } = roleMap(ch, c, r);
-      plot(grid, startCol + c, startRow + r, ch, role, intensity, z);
+function projectPoint(p: Vec3): { col: number; row: number; z: number; sx: number; sy: number } {
+  const persp = 3.2 / (3.2 - p.z * 0.48);
+  const sx = p.x * persp;
+  const sy = p.y * persp;
+  // Aspect-ratio corrected mapping so a unit sphere looks circular on monospace 65x25
+  const col = sx * 22.5 + (COLS - 1) / 2;
+  const row = sy * 10.6 + (ROWS - 1) / 2;
+  return { col, row, z: p.z, sx, sy };
+}
+
+function shadeChar(lum: number): string {
+  const idx = clamp(Math.floor(lum * (SHADE_RAMP.length - 1)), 0, SHADE_RAMP.length - 1);
+  return SHADE_RAMP[idx];
+}
+
+function pickSlopeChar(dx: number, dy: number, depthNorm: number): string {
+  const adx = Math.abs(dx) * 1.08;
+  const ady = Math.abs(dy) * 0.56;
+  if (depthNorm < 0.34) {
+    if (ady > adx * 1.4) return ":";
+    return dy * dx < 0 ? "'" : ".";
+  }
+  if (ady < adx * 0.35) return depthNorm > 0.62 ? "-" : "~";
+  if (adx < ady * 0.4) return depthNorm > 0.6 ? "|" : ":";
+  return dx * dy > 0 ? "\\" : "/";
+}
+
+/** Plot a 3D shaded sphere (or translucent rim-lit shell when rimOnly = true). */
+function drawSphere3D(
+  grid: AsciiCell[][],
+  center: Vec3,
+  radius: number,
+  uSteps: number,
+  vSteps: number,
+  camRx: number,
+  camRy: number,
+  role: CellRole,
+  options?: { rimOnly?: boolean; zBias?: number; wobble?: (u: number, v: number) => number },
+): void {
+  const rimOnly = options?.rimOnly ?? false;
+  const zBias = options?.zBias ?? 0;
+
+  for (let iv = 0; iv <= vSteps; iv++) {
+    const v = (iv / vSteps) * Math.PI; // 0..pi
+    const sinV = Math.sin(v);
+    const cosV = Math.cos(v);
+    for (let iu = 0; iu < uSteps; iu++) {
+      const u = (iu / uSteps) * Math.PI * 2;
+      const rad = options?.wobble ? radius * options.wobble(u, v) : radius;
+      const nx = Math.cos(u) * sinV;
+      const ny = cosV;
+      const nz = Math.sin(u) * sinV;
+
+      const world = rotate3D(
+        {
+          x: center.x + nx * rad,
+          y: center.y + ny * rad,
+          z: center.z + nz * rad,
+        },
+        camRx,
+        camRy,
+      );
+      const wn = rotate3D({ x: nx, y: ny, z: nz }, camRx, camRy);
+      if (wn.z < -0.25 && !rimOnly) continue;
+
+      const pr = projectPoint(world);
+      if (rimOnly) {
+        // Glass/membrane Fresnel rim: crisp outline around silhouette, transparent center
+        const facing = Math.abs(wn.z);
+        if (facing > 0.52) continue;
+        const rim = 1 - facing / 0.52;
+        const depthNorm = clamp((world.z + 1.2) / 2.4, 0, 1);
+        const ch = rim > 0.72 ? (depthNorm > 0.45 ? "#" : ":") : rim > 0.4 ? "=" : ".";
+        plot(grid, pr.col, pr.row, ch, role, 0.25 + rim * 0.65 * (0.45 + depthNorm * 0.55), pr.z + zBias);
+      } else {
+        const lum = clamp(dot3(wn, LIGHT_DIR) * 0.72 + 0.34, 0.08, 1);
+        plot(grid, pr.col, pr.row, shadeChar(lum), role, 0.35 + lum * 0.65, pr.z + zBias);
+      }
     }
   }
 }
 
-function rotateCamera(
-  p: { x: number; y: number; z: number },
+/** Plot a shaded 3D tapered cylinder / frustum / tube between 3D points pA and pB. */
+function drawCylinder3D(
+  grid: AsciiCell[][],
+  pA: Vec3,
+  pB: Vec3,
+  rA: number,
+  rB: number,
+  rings: number,
+  segs: number,
   camRx: number,
   camRy: number,
-): { x: number; y: number; z: number } {
-  const cosY = Math.cos(camRy);
-  const sinY = Math.sin(camRy);
-  const x1 = p.x * cosY + p.z * sinY;
-  const z1 = -p.x * sinY + p.z * cosY;
+  role: CellRole,
+  options?: { glass?: boolean; zBias?: number },
+): void {
+  const axis = normalize3({ x: pB.x - pA.x, y: pB.y - pA.y, z: pB.z - pA.z });
+  const ref: Vec3 = Math.abs(axis.y) < 0.9 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+  const t1 = normalize3(cross3(axis, ref));
+  const t2 = normalize3(cross3(axis, t1));
+  const glass = options?.glass ?? false;
+  const zBias = options?.zBias ?? 0;
 
-  const cosX = Math.cos(camRx);
-  const sinX = Math.sin(camRx);
-  const y2 = p.y * cosX - z1 * sinX;
-  const z2 = p.y * sinX + z1 * cosX;
+  for (let i = 0; i <= rings; i++) {
+    const f = i / rings;
+    const r = rA + (rB - rA) * f;
+    const cx = pA.x + (pB.x - pA.x) * f;
+    const cy = pA.y + (pB.y - pA.y) * f;
+    const cz = pA.z + (pB.z - pA.z) * f;
 
-  return { x: x1, y: y2, z: z2 };
-}
+    for (let j = 0; j < segs; j++) {
+      const a = (j / segs) * Math.PI * 2;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const nx = t1.x * ca + t2.x * sa;
+      const ny = t1.y * ca + t2.y * sa;
+      const nz = t1.z * ca + t2.z * sa;
 
-function projectToCell(
-  p: { x: number; y: number; z: number },
-): { col: number; row: number; z: number; sx: number; sy: number } {
-  const persp = 2.8 / (2.8 - p.z * 0.42);
-  const sx = p.x * persp;
-  const sy = p.y * persp;
-  const col = Math.round((sx / 1.28) * ((COLS - 1) / 2) + (COLS - 1) / 2);
-  const row = Math.round((sy / 1.12) * ((ROWS - 1) / 2) + (ROWS - 1) / 2);
-  return { col, row, z: p.z, sx, sy };
-}
+      const world = rotate3D({ x: cx + nx * r, y: cy + ny * r, z: cz + nz * r }, camRx, camRy);
+      const wn = rotate3D({ x: nx, y: ny, z: nz }, camRx, camRy);
+      const pr = projectPoint(world);
 
-function pickSlopeChar(dx: number, dy: number, depthNorm: number): string {
-  const adx = Math.abs(dx) * 1.1;
-  const ady = Math.abs(dy) * 0.58;
-
-  if (depthNorm < 0.36) {
-    if (ady > adx * 1.4) return ":";
-    return dy * dx < 0 ? "'" : ".";
+      if (glass) {
+        const facing = Math.abs(wn.z);
+        // Translucent glass shell: strong rim + subtle top specular glint
+        if (facing > 0.56) continue;
+        const rim = 1 - facing / 0.56;
+        const ch = rim > 0.72 ? "|" : rim > 0.42 ? ":" : ".";
+        plot(grid, pr.col, pr.row, ch, role, 0.28 + rim * 0.65, pr.z + zBias);
+      } else {
+        if (wn.z < -0.2) continue;
+        const lum = clamp(dot3(wn, LIGHT_DIR) * 0.74 + 0.32, 0.1, 1);
+        plot(grid, pr.col, pr.row, shadeChar(lum), role, 0.34 + lum * 0.66, pr.z + zBias);
+      }
+    }
   }
-  if (ady < adx * 0.36) return depthNorm > 0.65 ? "-" : "~";
-  if (adx < ady * 0.42) return depthNorm > 0.62 ? "|" : ":";
-  return dx * dy > 0 ? "\\" : "/";
+}
+
+/** Plot a thick 3D line/beam segment between two 3D points. */
+function drawSegment3D(
+  grid: AsciiCell[][],
+  pA: Vec3,
+  pB: Vec3,
+  steps: number,
+  camRx: number,
+  camRy: number,
+  char: string,
+  role: CellRole,
+  intensity = 0.85,
+  zBias = 0,
+): void {
+  for (let i = 0; i <= steps; i++) {
+    const f = i / steps;
+    const w = rotate3D(
+      {
+        x: pA.x + (pB.x - pA.x) * f,
+        y: pA.y + (pB.y - pA.y) * f,
+        z: pA.z + (pB.z - pA.z) * f,
+      },
+      camRx,
+      camRy,
+    );
+    const pr = projectPoint(w);
+    const d = clamp((w.z + 1.2) / 2.4, 0, 1);
+    plot(grid, pr.col, pr.row, char, role, intensity * (0.45 + d * 0.55), pr.z + zBias);
+  }
+}
+
+/** Draw an extruded 3D bar (used for 3D mathematical sculptures Sigma & Pi). */
+function drawExtrudedBar3D(
+  grid: AsciiCell[][],
+  pA: Vec3,
+  pB: Vec3,
+  thickness: number,
+  depth: number,
+  steps: number,
+  camRx: number,
+  camRy: number,
+  frontRole: CellRole,
+  sideRole: CellRole,
+): void {
+  const dx = pB.x - pA.x;
+  const dy = pB.y - pA.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+
+  for (let i = 0; i <= steps; i++) {
+    const f = i / steps;
+    const bx = pA.x + dx * f;
+    const by = pA.y + dy * f;
+    for (let t = -1; t <= 1; t++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const isFront = dz === 1;
+        const w = rotate3D(
+          {
+            x: bx + nx * t * thickness * 0.5,
+            y: by + ny * t * thickness * 0.5,
+            z: pA.z + dz * depth * 0.5,
+          },
+          camRx,
+          camRy,
+        );
+        const pr = projectPoint(w);
+        const d = clamp((w.z + 1.1) / 2.2, 0, 1);
+        const ch = isFront ? (d > 0.55 ? "#" : "=") : d > 0.5 ? "+" : ":";
+        plot(
+          grid,
+          pr.col,
+          pr.row,
+          ch,
+          isFront ? frontRole : sideRole,
+          (isFront ? 0.55 : 0.35) + d * 0.45,
+          pr.z + (isFront ? 0.05 : 0),
+        );
+      }
+    }
+  }
 }
 
 // ============================================================================
-// 1. ATOM — 3D Z-buffered nucleus, 3 tilted orbits, orbiting electrons + trails
+// 1. ATOM — High-res 3D nucleus cluster, 3 smooth orbits, zipping electrons
 // ============================================================================
 const ATOM_ORBITS = [
-  { roll: 0, tiltX: 1.16, speed: 2.25, phase: 0.4, radius: 1.04 },
-  { roll: Math.PI / 3, tiltX: 1.16, speed: -2.45, phase: 2.5, radius: 1.04 },
-  { roll: -Math.PI / 3, tiltX: 1.16, speed: 1.95, phase: 4.6, radius: 1.04 },
+  { roll: 0, tiltX: 1.14, speed: 2.2, phase: 0.4, radius: 1.05 },
+  { roll: Math.PI / 3, tiltX: 1.14, speed: -2.45, phase: 2.5, radius: 1.05 },
+  { roll: -Math.PI / 3, tiltX: 1.14, speed: 1.95, phase: 4.6, radius: 1.05 },
 ];
 
-const ATOM_TRAIL = ["*", "+", "=", ":", "-", ".", "."];
+const ATOM_TRAIL = ["@", "*", "*", "+", "+", "=", "=", ":", ":", "-", "-", ".", ".", "."];
 
 const ATOM_NUCLEONS = (() => {
-  const list: Array<{ x: number; y: number; z: number; isProton: boolean }> = [
-    { x: 0, y: 0, z: 0, isProton: true },
+  const list: Array<{ pos: Vec3; isProton: boolean }> = [
+    { pos: { x: 0, y: 0, z: 0 }, isProton: true },
   ];
-  const count = 10;
+  const count = 14;
   const golden = Math.PI * (3 - Math.sqrt(5));
   for (let i = 0; i < count; i++) {
     const y = 1 - (i / (count - 1)) * 2;
     const r = Math.sqrt(Math.max(0, 1 - y * y));
     const th = golden * i;
-    const rad = 0.175 + (i % 2) * 0.03;
+    const rad = 0.16 + (i % 2) * 0.045;
     list.push({
-      x: Math.cos(th) * r * rad,
-      y: y * rad,
-      z: Math.sin(th) * r * rad,
+      pos: { x: Math.cos(th) * r * rad, y: y * rad, z: Math.sin(th) * r * rad },
       isProton: i % 2 === 0,
     });
   }
   return list;
 })();
 
-function orbitPoint3D(
-  orbit: (typeof ATOM_ORBITS)[number],
-  theta: number,
-): { x: number; y: number; z: number } {
-  const lx = Math.cos(theta) * orbit.radius;
-  const ly = Math.sin(theta) * orbit.radius;
-  const tx = lx;
-  const ty = ly * Math.cos(orbit.tiltX);
-  const tz = ly * Math.sin(orbit.tiltX);
-  const cosR = Math.cos(orbit.roll);
-  const sinR = Math.sin(orbit.roll);
-  return { x: tx * cosR - ty * sinR, y: tx * sinR + ty * cosR, z: tz };
+function atomOrbitPt(o: (typeof ATOM_ORBITS)[number], th: number): Vec3 {
+  const lx = Math.cos(th) * o.radius;
+  const ly = Math.sin(th) * o.radius;
+  const ty = ly * Math.cos(o.tiltX);
+  const tz = ly * Math.sin(o.tiltX);
+  const cr = Math.cos(o.roll);
+  const sr = Math.sin(o.roll);
+  return { x: lx * cr - ty * sr, y: lx * sr + ty * cr, z: tz };
 }
 
-function renderAtom(time: number, pointer: PointerOffset): AsciiCell[][] {
+function renderAtom(time: number, pointer: PointerState): AsciiCell[][] {
   const grid = createGrid();
-  const camRx = 0.22 + Math.sin(time * 0.55) * 0.08 + pointer.y * 0.38;
-  const camRy = Math.sin(time * 0.4) * 0.16 + pointer.x * 0.48;
+  const camRx = 0.2 + Math.sin(time * 0.5) * 0.1 + pointer.y * 0.62;
+  const camRy = time * 0.22 + pointer.x * 0.82;
 
+  // High-res 3D orbital rings
   for (const orbit of ATOM_ORBITS) {
-    for (let i = 0; i < 112; i++) {
-      const th = (i / 112) * Math.PI * 2;
-      const p0 = rotateCamera(orbitPoint3D(orbit, th), camRx, camRy);
-      const p1 = rotateCamera(orbitPoint3D(orbit, th + 0.06), camRx, camRy);
-      const pr0 = projectToCell(p0);
-      const pr1 = projectToCell(p1);
-      const d = clamp((p0.z + 1.05) / 2.1, 0, 1);
+    const samples = 180;
+    for (let i = 0; i < samples; i++) {
+      const th = (i / samples) * Math.PI * 2;
+      const p0 = rotate3D(atomOrbitPt(orbit, th), camRx, camRy);
+      const p1 = rotate3D(atomOrbitPt(orbit, th + 0.04), camRx, camRy);
+      const pr0 = projectPoint(p0);
+      const pr1 = projectPoint(p1);
+      const d = clamp((p0.z + 1.08) / 2.16, 0, 1);
       plot(
         grid,
         pr0.col,
         pr0.row,
         pickSlopeChar(pr1.sx - pr0.sx, pr1.sy - pr0.sy, d),
-        d > 0.45 ? "structure" : "dim",
-        0.26 + d * 0.56,
+        d > 0.46 ? "structure" : "dim",
+        0.24 + d * 0.56,
         pr0.z,
       );
     }
   }
 
-  const nucRx = time * 0.95;
-  const nucRy = time * 1.25;
-  const breathe = 1 + Math.sin(time * 3.1) * 0.06;
-
-  for (let i = 0; i < ATOM_NUCLEONS.length; i++) {
-    const n = ATOM_NUCLEONS[i];
-    const cosY = Math.cos(nucRy);
-    const sinY = Math.sin(nucRy);
-    const nx1 = (n.x * cosY + n.z * sinY) * breathe;
-    const nz1 = (-n.x * sinY + n.z * cosY) * breathe;
-    const cosX = Math.cos(nucRx);
-    const sinX = Math.sin(nucRx);
-    const ny2 = n.y * breathe * cosX - nz1 * sinX;
-    const nz2 = n.y * breathe * sinX + nz1 * cosX;
-
-    const w = rotateCamera({ x: nx1, y: ny2, z: nz2 }, camRx, camRy);
-    const pr = projectToCell(w);
-    const d = clamp((w.z + 0.25) / 0.5, 0, 1);
-    const ch =
-      i === 0
-        ? Math.sin(time * 4) > 0
-          ? "@"
-          : "#"
-        : n.isProton
-          ? d > 0.55
-            ? "#"
-            : "+"
-          : d > 0.55
-            ? "%"
-            : "o";
-    plot(
+  // Tumbling 3D nucleus sphere cluster
+  const nRx = time * 0.9;
+  const nRy = time * 1.25;
+  const pulse = 1 + Math.sin(time * 3.0) * 0.05;
+  for (const nuc of ATOM_NUCLEONS) {
+    const local = rotate3D(
+      { x: nuc.pos.x * pulse, y: nuc.pos.y * pulse, z: nuc.pos.z * pulse },
+      nRx,
+      nRy,
+    );
+    drawSphere3D(
       grid,
-      pr.col,
-      pr.row,
-      ch,
-      n.isProton ? "bright" : "structure",
-      0.58 + d * 0.42,
-      pr.z + 0.08,
+      local,
+      0.085,
+      10,
+      6,
+      camRx,
+      camRy,
+      nuc.isProton ? "bright" : "structure",
+      { zBias: 0.06 },
     );
   }
 
+  // Orbiting 3D electrons + lush 14-point curving ASCII comet trails
   for (const orbit of ATOM_ORBITS) {
     const eTh = orbit.phase + time * orbit.speed;
     const dir = orbit.speed >= 0 ? 1 : -1;
 
-    for (let k = ATOM_TRAIL.length; k >= 1; k--) {
-      const w = rotateCamera(
-        orbitPoint3D(orbit, eTh - dir * k * 0.115),
-        camRx,
-        camRy,
-      );
-      const pr = projectToCell(w);
-      const d = clamp((w.z + 1.05) / 2.1, 0, 1);
-      const fade = 1 - k / (ATOM_TRAIL.length + 1);
+    for (let k = ATOM_TRAIL.length - 1; k >= 1; k--) {
+      const w = rotate3D(atomOrbitPt(orbit, eTh - dir * k * 0.068), camRx, camRy);
+      const pr = projectPoint(w);
+      const d = clamp((w.z + 1.08) / 2.16, 0, 1);
+      const fade = 1 - k / ATOM_TRAIL.length;
       plot(
         grid,
         pr.col,
         pr.row,
-        ATOM_TRAIL[k - 1],
-        "accent",
-        0.28 + fade * 0.65 * (0.55 + d * 0.45),
+        ATOM_TRAIL[k],
+        k <= 3 ? "bright" : "accent",
+        0.25 + fade * 0.72 * (0.5 + d * 0.5),
         pr.z + 0.12,
       );
     }
 
-    const ew = rotateCamera(orbitPoint3D(orbit, eTh), camRx, camRy);
-    const ep = projectToCell(ew);
-    const ed = clamp((ew.z + 1.05) / 2.1, 0, 1);
-    plot(
-      grid,
-      ep.col,
-      ep.row,
-      ed > 0.62 ? "@" : ed > 0.35 ? "O" : "o",
-      "bright",
-      0.75 + ed * 0.25,
-      ep.z + 0.22,
-    );
+    const ePos = atomOrbitPt(orbit, eTh);
+    drawSphere3D(grid, ePos, 0.075, 10, 6, camRx, camRy, "bright", { zBias: 0.22 });
   }
 
   return grid;
 }
 
 // ============================================================================
-// 2. CELL — Living eukaryotic cell with undulating membrane, nucleus & organelles
+// 2. CELL — Translucent 3D membrane sphere, inner 3D nucleus & organelles
 // ============================================================================
-function renderCell(time: number, pointer: PointerOffset): AsciiCell[][] {
+function renderCell(time: number, pointer: PointerState): AsciiCell[][] {
   const grid = createGrid();
-  const cx = (COLS - 1) / 2 + pointer.x * 1.4;
-  const cy = (ROWS - 1) / 2 + pointer.y * 0.8;
+  const camRx = 0.22 + Math.sin(time * 0.45) * 0.12 + pointer.y * 0.62;
+  const camRy = time * 0.42 + pointer.x * 0.85;
 
-  // Outer & inner plasma membrane with organic breathing ripple
-  const samples = 110;
-  for (let i = 0; i < samples; i++) {
-    const a = (i / samples) * Math.PI * 2;
-    const wave =
+  // Undulating translucent outer lipid membrane shell
+  drawSphere3D(grid, { x: 0, y: 0, z: 0 }, 0.96, 56, 28, camRx, camRy, "structure", {
+    rimOnly: true,
+    wobble: (u, v) =>
       1 +
-      0.06 * Math.sin(3 * a + time * 1.7) +
-      0.035 * Math.cos(5 * a - time * 1.2);
-    const rx = 14.5 * wave;
-    const ry = 5.9 * wave;
-    const x = cx + Math.cos(a) * rx;
-    const y = cy + Math.sin(a) * ry;
+      0.048 * Math.sin(3 * u + time * 1.6) * Math.sin(v) +
+      0.032 * Math.cos(4 * v - time * 1.2),
+  });
 
-    const dx = -Math.sin(a) * rx;
-    const dy = Math.cos(a) * ry;
-    const ch = pickSlopeChar(dx, dy, 0.72);
-    plot(grid, x, y, ch, "structure", 0.82, 0.3);
+  // Inner 3D spherical nucleus + dense nucleolus
+  const nucCenter: Vec3 = {
+    x: -0.1 + Math.sin(time * 0.9) * 0.04,
+    y: Math.cos(time * 0.8) * 0.03,
+    z: 0.04,
+  };
+  drawSphere3D(grid, nucCenter, 0.34, 24, 14, camRx, camRy, "accent", {
+    rimOnly: true,
+    zBias: 0.04,
+  });
+  drawSphere3D(grid, nucCenter, 0.16, 16, 10, camRx, camRy, "bright", { zBias: 0.1 });
 
-    // Delicate inner phospholipid bilayer dot
-    const ix = cx + Math.cos(a) * (rx - 1.5);
-    const iy = cy + Math.sin(a) * (ry - 0.7);
-    if (i % 3 === 0) {
-      plot(grid, ix, iy, ".", "dim", 0.38, 0.1);
-    }
-  }
-
-  // Central cell nucleus + glowing nucleolus
-  const ncx = cx - 1.2 + Math.sin(time * 1.1) * 0.6;
-  const ncy = cy + Math.cos(time * 0.9) * 0.3;
-  for (let i = 0; i < 42; i++) {
-    const a = (i / 42) * Math.PI * 2;
-    const nx = ncx + Math.cos(a) * 4.2;
-    const ny = ncy + Math.sin(a) * 2.0;
-    const ch = pickSlopeChar(-Math.sin(a) * 4.2, Math.cos(a) * 2.0, 0.78);
-    plot(grid, nx, ny, ch, "accent", 0.82, 0.6);
-  }
-  plot(grid, ncx, ncy, "@", "bright", 1, 0.9);
-  plot(grid, ncx - 1, ncy, "#", "bright", 0.85, 0.85);
-  plot(grid, ncx + 1, ncy, "#", "bright", 0.85, 0.85);
-
-  // Drifting mitochondria & organelles inside cytoplasm
-  const organelles = [
-    { bx: 7.2, by: -2.0, spd: 1.3, ph: 0.4, glyph: "(=)" },
-    { bx: 6.4, by: 2.3, spd: 1.0, ph: 2.2, glyph: "(~)" },
-    { bx: -8.5, by: -1.8, spd: 1.2, ph: 4.1, glyph: "(o)" },
-    { bx: -7.4, by: 2.4, spd: 0.9, ph: 1.5, glyph: "(=)" },
+  // 3D bean-shaped mitochondria capsules floating inside cytoplasm
+  const mitos: Array<{ a: Vec3; b: Vec3 }> = [
+    { a: { x: 0.42, y: -0.32, z: 0.22 }, b: { x: 0.62, y: -0.14, z: 0.32 } },
+    { a: { x: -0.58, y: 0.28, z: 0.18 }, b: { x: -0.38, y: 0.44, z: 0.06 } },
+    { a: { x: 0.34, y: 0.36, z: -0.24 }, b: { x: 0.56, y: 0.24, z: -0.1 } },
+    { a: { x: -0.48, y: -0.36, z: -0.22 }, b: { x: -0.26, y: -0.44, z: -0.08 } },
   ];
-  for (const org of organelles) {
-    const ox = cx + org.bx + Math.sin(time * org.spd + org.ph) * 0.9;
-    const oy = cy + org.by + Math.cos(time * org.spd * 0.8 + org.ph) * 0.45;
-    for (let k = 0; k < org.glyph.length; k++) {
-      plot(
-        grid,
-        ox - 1 + k,
-        oy,
-        org.glyph[k],
-        k === 1 ? "bright" : "accent",
-        k === 1 ? 0.95 : 0.72,
-        0.5,
-      );
-    }
-  }
-
-  // Ribosome sparkles drifting softly
-  const ribs = [
-    [-4.5, -3.5],
-    [2.5, -3.4],
-    [10.2, 0.2],
-    [-10.4, 0.4],
-    [1.8, 3.6],
-    [-3.5, 3.3],
-  ];
-  ribs.forEach(([rx, ry], idx) => {
-    const pulse = 0.45 + 0.55 * Math.sin(time * 2.6 + idx * 1.4);
-    plot(
+  mitos.forEach((m, idx) => {
+    const bob = Math.sin(time * 1.4 + idx * 1.6) * 0.04;
+    drawCylinder3D(
       grid,
-      cx + rx + Math.sin(time + idx) * 0.4,
-      cy + ry,
-      pulse > 0.72 ? "+" : ":",
-      pulse > 0.72 ? "accent" : "dim",
-      0.35 + pulse * 0.5,
-      0.25,
+      { x: m.a.x, y: m.a.y + bob, z: m.a.z },
+      { x: m.b.x, y: m.b.y + bob, z: m.b.z },
+      0.065,
+      0.065,
+      7,
+      10,
+      camRx,
+      camRy,
+      "bright",
+      { zBias: 0.06 },
     );
   });
 
-  return grid;
-}
-
-// ============================================================================
-// 3. DNA — Rotating 3D horizontal double helix with base-pair rungs
-// ============================================================================
-function renderDna(time: number, pointer: PointerOffset): AsciiCell[][] {
-  const grid = createGrid();
-  const cy = (ROWS - 1) / 2 + pointer.y * 0.7;
-  const startCol = 4;
-  const endCol = COLS - 5;
-  const twistRate = 0.33;
-  const phaseShift = time * 2.25 + pointer.x * 1.3;
-
-  for (let col = startCol; col <= endCol; col++) {
-    const u = (col - startCol) / (endCol - startCol);
-    const phi = (col - startCol) * twistRate - phaseShift;
-    const amp = 4.65 * (0.88 + 0.12 * Math.sin(u * Math.PI));
-
-    const y1 = cy + Math.sin(phi) * amp;
-    const z1 = Math.cos(phi);
-    const y2 = cy + Math.sin(phi + Math.PI) * amp;
-    const z2 = Math.cos(phi + Math.PI);
-
-    // Base-pair rung every 2 columns
-    if ((col - startCol) % 2 === 0) {
-      const minY = Math.min(y1, y2);
-      const maxY = Math.max(y1, y2);
-      const span = maxY - minY;
-      if (span > 1.2) {
-        const steps = Math.ceil(span);
-        for (let s = 1; s < steps; s++) {
-          const frac = s / steps;
-          const ry = minY + frac * span;
-          const rz = (z1 + z2) * 0.5 - 0.1;
-          const isMid = Math.abs(frac - 0.5) < 0.22;
-          const ch = isMid ? (Math.abs(z1) > 0.4 ? "+" : ":") : "|";
-          plot(
-            grid,
-            col,
-            ry,
-            ch,
-            isMid ? "accent" : "dim",
-            isMid ? 0.78 : 0.42,
-            rz,
-          );
-        }
-      }
-    }
-
-    // Strand 1 backbone (cobalt highlight in front)
-    const d1 = (z1 + 1) * 0.5;
-    const ch1 = d1 > 0.72 ? "@" : d1 > 0.48 ? "O" : d1 > 0.25 ? "o" : ".";
-    plot(
-      grid,
-      col,
-      y1,
-      ch1,
-      d1 > 0.52 ? "bright" : "accent",
-      0.34 + d1 * 0.66,
-      z1 + 0.15,
-    );
-
-    // Strand 2 backbone (deep ink & slate contrast)
-    const d2 = (z2 + 1) * 0.5;
-    const ch2 = d2 > 0.72 ? "#" : d2 > 0.48 ? "%" : d2 > 0.25 ? "+" : ".";
-    plot(
-      grid,
-      col,
-      y2,
-      ch2,
-      d2 > 0.52 ? "structure" : "dim",
-      0.32 + d2 * 0.66,
-      z2 + 0.15,
-    );
+  // Drifting 3D ribosomes in cytoplasm
+  for (let i = 0; i < 16; i++) {
+    const th = i * 2.39996 + time * 0.25;
+    const rad = 0.52 + (i % 3) * 0.13;
+    const y = Math.sin(i * 1.7 + time * 0.6) * 0.55;
+    const w = rotate3D({ x: Math.cos(th) * rad, y, z: Math.sin(th) * rad }, camRx, camRy);
+    const pr = projectPoint(w);
+    const d = clamp((w.z + 1) / 2, 0, 1);
+    plot(grid, pr.col, pr.row, d > 0.6 ? "+" : ".", d > 0.6 ? "accent" : "dim", 0.35 + d * 0.5, pr.z);
   }
 
   return grid;
 }
 
 // ============================================================================
-// 4. PROTEIN — 3D folding polypeptide alpha-helix & ribbon knot
+// 3. DNA — High-res rotating 3D double helix with shaded tubular strands
 // ============================================================================
-function renderProtein(time: number, pointer: PointerOffset): AsciiCell[][] {
+function renderDna(time: number, pointer: PointerState): AsciiCell[][] {
   const grid = createGrid();
-  const camRx = 0.28 + Math.sin(time * 0.6) * 0.14 + pointer.y * 0.42;
-  const camRy = time * 0.85 + pointer.x * 0.55;
+  const camRx = 0.18 + Math.sin(time * 0.45) * 0.1 + pointer.y * 0.62;
+  const camRy = Math.sin(time * 0.35) * 0.32 + pointer.x * 0.85;
 
-  // Classic 3D trefoil-ribbon protein fold with helical micro-coils
-  const samples = 150;
+  const helixSpin = time * 2.1;
+  const steps = 76;
+  const spanX = 1.18;
+  const rad = 0.44;
+  const turns = 2.4;
+
+  for (let i = 0; i <= steps; i++) {
+    const u = i / steps;
+    const x = (u - 0.5) * 2 * spanX;
+    const phi = u * Math.PI * 2 * turns - helixSpin;
+
+    const p1: Vec3 = { x, y: Math.sin(phi) * rad, z: Math.cos(phi) * rad };
+    const p2: Vec3 = {
+      x,
+      y: Math.sin(phi + Math.PI) * rad,
+      z: Math.cos(phi + Math.PI) * rad,
+    };
+
+    // Base-pair rung every 4 steps
+    if (i % 4 === 0 && i > 1 && i < steps - 1) {
+      const rungSteps = 14;
+      for (let s = 1; s < rungSteps; s++) {
+        const f = s / rungSteps;
+        const w = rotate3D(
+          {
+            x,
+            y: p1.y + (p2.y - p1.y) * f,
+            z: p1.z + (p2.z - p1.z) * f,
+          },
+          camRx,
+          camRy,
+        );
+        const pr = projectPoint(w);
+        const d = clamp((w.z + 0.8) / 1.6, 0, 1);
+        const isBond = Math.abs(f - 0.5) < 0.14;
+        plot(
+          grid,
+          pr.col,
+          pr.row,
+          isBond ? "+" : d > 0.5 ? "=" : ":",
+          isBond ? "bright" : f < 0.5 ? "accent" : "dim",
+          0.32 + d * 0.58,
+          pr.z - 0.02,
+        );
+      }
+    }
+
+    // Thick shaded sugar-phosphate backbone beads
+    drawSphere3D(grid, p1, 0.072, 10, 6, camRx, camRy, "bright", { zBias: 0.08 });
+    drawSphere3D(grid, p2, 0.072, 10, 6, camRx, camRy, "structure", { zBias: 0.08 });
+  }
+
+  return grid;
+}
+
+// ============================================================================
+// 4. PROTEIN — High-res 3D coiled trefoil alpha-helix ribbon & side chains
+// ============================================================================
+function renderProtein(time: number, pointer: PointerState): AsciiCell[][] {
+  const grid = createGrid();
+  const camRx = 0.26 + Math.sin(time * 0.5) * 0.14 + pointer.y * 0.65;
+  const camRy = time * 0.72 + pointer.x * 0.88;
+
+  const samples = 210;
+  const curvePt = (t: number): Vec3 => {
+    const bx = (Math.sin(t) + 2 * Math.sin(2 * t)) * 0.34;
+    const by = (Math.cos(t) - 2 * Math.cos(2 * t)) * 0.34;
+    const bz = -Math.sin(3 * t) * 0.44;
+    // Alpha-helix micro-coils along the folded polypeptide backbone
+    const coilA = t * 14 + time * 1.4;
+    return {
+      x: bx + Math.cos(coilA) * 0.065,
+      y: by + Math.sin(coilA) * 0.065,
+      z: bz + Math.cos(coilA * 0.7) * 0.04,
+    };
+  };
+
   for (let i = 0; i < samples; i++) {
     const t = (i / samples) * Math.PI * 2;
-    const baseX = (Math.sin(t) + 2 * Math.sin(2 * t)) * 0.34;
-    const baseY = (Math.cos(t) - 2 * Math.cos(2 * t)) * 0.34;
-    const baseZ = -Math.sin(3 * t) * 0.42;
+    const p = curvePt(t);
+    const pNext = curvePt(t + 0.04);
+    const tang = normalize3({ x: pNext.x - p.x, y: pNext.y - p.y, z: pNext.z - p.z });
+    const ref: Vec3 = Math.abs(tang.y) < 0.9 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+    const n1 = normalize3(cross3(tang, ref));
+    const n2 = normalize3(cross3(tang, n1));
 
-    // Add alpha-helix micro-coil modulation
-    const coil = 0.08 * Math.sin(t * 10 + time * 1.8);
-    const p = rotateCamera(
-      { x: baseX + coil, y: baseY + coil * 0.6, z: baseZ },
+    // Shaded tubular ribbon cross-section
+    const tubeR = 0.065;
+    for (let j = 0; j < 7; j++) {
+      const a = (j / 7) * Math.PI * 2;
+      const nx = n1.x * Math.cos(a) + n2.x * Math.sin(a);
+      const ny = n1.y * Math.cos(a) + n2.y * Math.sin(a);
+      const nz = n1.z * Math.cos(a) + n2.z * Math.sin(a);
+      const world = rotate3D({ x: p.x + nx * tubeR, y: p.y + ny * tubeR, z: p.z + nz * tubeR }, camRx, camRy);
+      const wn = rotate3D({ x: nx, y: ny, z: nz }, camRx, camRy);
+      if (wn.z < -0.15) continue;
+      const pr = projectPoint(world);
+      const lum = clamp(dot3(wn, LIGHT_DIR) * 0.74 + 0.32, 0.12, 1);
+      const bandRole: CellRole = i % 35 < 18 ? "accent" : "structure";
+      plot(grid, pr.col, pr.row, shadeChar(lum), bandRole, 0.34 + lum * 0.66, pr.z);
+    }
+
+    // Protruding amino-acid side-chain residue spheres
+    if (i % 15 === 0) {
+      const sidePos: Vec3 = {
+        x: p.x + n1.x * 0.13,
+        y: p.y + n1.y * 0.13,
+        z: p.z + n1.z * 0.13,
+      };
+      drawSphere3D(grid, sidePos, 0.068, 10, 6, camRx, camRy, "bright", { zBias: 0.12 });
+    }
+  }
+
+  return grid;
+}
+
+// ============================================================================
+// 5. LEAF — True 3D arched botanical leaf surface with veins & dew sparkles
+// ============================================================================
+function renderLeaf(time: number, pointer: PointerState): AsciiCell[][] {
+  const grid = createGrid();
+  const camRx = 0.28 + Math.sin(time * 0.6) * 0.1 + pointer.y * 0.65;
+  const camRy = Math.sin(time * 0.65) * 0.42 + pointer.x * 0.88;
+  const breeze = Math.sin(time * 2.1) * 0.14;
+
+  // Curved 3D stem entering from lower-left
+  for (let i = 0; i <= 20; i++) {
+    const f = i / 20;
+    const p: Vec3 = {
+      x: -1.08 + f * 0.42,
+      y: 0.74 - f * 0.32 + Math.sin(f * Math.PI) * 0.05,
+      z: -0.05 + f * 0.06,
+    };
+    drawSphere3D(grid, p, 0.032, 6, 4, camRx, camRy, "structure", { zBias: 0.02 });
+  }
+
+  // Parametric 3D arched & cupped leaf surface
+  const uSteps = 54;
+  const vSteps = 22;
+  for (let iu = 0; iu <= uSteps; iu++) {
+    const u = iu / uSteps; // 0 = base, 1 = pointed tip
+    const halfW = Math.pow(Math.sin(u * Math.PI), 0.76) * 0.56;
+    const mx = -0.66 + u * 1.66;
+    const my = 0.42 - u * 0.94 - Math.sin(u * Math.PI) * 0.16;
+    const mz = Math.sin(u * Math.PI) * 0.2 + breeze * u * u;
+
+    for (let iv = -vSteps; iv <= vSteps; iv++) {
+      const vf = iv / vSteps; // -1..1 across blade
+      const absV = Math.abs(vf);
+      // Perpendicular blade direction (~ tilted 30 deg) + gentle 3D cup curvature
+      const px = mx + vf * halfW * 0.42;
+      const py = my + vf * halfW * 0.9;
+      const pz = mz - absV * absV * 0.16;
+
+      // Approximate surface normal for crisp 3D lighting
+      const normal = normalize3({
+        x: -0.15 + vf * 0.25,
+        y: -0.25 + vf * 0.35,
+        z: 0.92,
+      });
+      const world = rotate3D({ x: px, y: py, z: pz }, camRx, camRy);
+      const wn = rotate3D(normal, camRx, camRy);
+      const pr = projectPoint(world);
+
+      const isEdge = absV > 0.88;
+      const isMidrib = absV < 0.09;
+      const veinPattern = Math.abs(((u * 6.5 - absV * 1.8) % 1 + 1) % 1 - 0.5) < 0.065;
+
+      // Keep interior slightly airy so veins & 3D midrib pop crisply
+      if (!isEdge && !isMidrib && !veinPattern && (iu + iv) % 2 !== 0) continue;
+
+      const lum = clamp(Math.abs(dot3(wn, LIGHT_DIR)) * 0.7 + 0.3, 0.15, 1);
+      if (isMidrib) {
+        plot(grid, pr.col, pr.row, "#", "bright", 0.95, pr.z + 0.08);
+      } else if (isEdge) {
+        plot(grid, pr.col, pr.row, lum > 0.55 ? "=" : "-", "structure", 0.9, pr.z + 0.05);
+      } else if (veinPattern) {
+        plot(grid, pr.col, pr.row, "/", "accent", 0.72, pr.z + 0.04);
+      } else {
+        plot(grid, pr.col, pr.row, shadeChar(lum * 0.55), "dim", 0.34 + lum * 0.32, pr.z);
+      }
+    }
+  }
+
+  // Orbiting photosynthesis / dew sparkles in 3D
+  for (let i = 0; i < 8; i++) {
+    const a = time * 0.9 + (i / 8) * Math.PI * 2;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 3.2 + i * 1.4);
+    const w = rotate3D(
+      { x: Math.cos(a) * 0.82, y: Math.sin(a * 1.3) * 0.55, z: Math.sin(a) * 0.5 },
       camRx,
       camRy,
     );
-    const pr = projectToCell(p);
-    const d = clamp((p.z + 1.0) / 2.0, 0, 1);
-
-    const isResidue = i % 11 === 0;
-    const ch = isResidue
-      ? d > 0.55
-        ? "@"
-        : "O"
-      : d > 0.75
-        ? "#"
-        : d > 0.52
-          ? "="
-          : d > 0.3
-            ? "+"
-            : ":";
-
-    plot(
-      grid,
-      pr.col,
-      pr.row,
-      ch,
-      isResidue ? "bright" : d > 0.55 ? "accent" : "structure",
-      0.34 + d * 0.66,
-      pr.z + (isResidue ? 0.15 : 0),
-    );
-
-    // Subtle ribbon thickness neighbor for front segments
-    if (d > 0.62 && i % 2 === 0) {
-      plot(grid, pr.col + 1, pr.row, "-", "structure", 0.32 + d * 0.3, pr.z - 0.05);
-    }
+    const pr = projectPoint(w);
+    plot(grid, pr.col, pr.row, pulse > 0.65 ? "*" : "+", "bright", 0.35 + pulse * 0.65, pr.z + 0.15);
   }
 
   return grid;
 }
 
 // ============================================================================
-// 5. LEAF / PLANT — Swaying botanical leaf with midrib, veins & sparkles
+// 6. FLASK — True 3D revolved Erlenmeyer flask, sloshing liquid & rising bubbles
 // ============================================================================
-function renderLeaf(time: number, pointer: PointerOffset): AsciiCell[][] {
+function renderFlask(time: number, pointer: PointerState): AsciiCell[][] {
   const grid = createGrid();
-  const sway = Math.sin(time * 1.9) * 0.65 + pointer.x * 1.2;
-  const cx = (COLS - 1) / 2;
-  const cy = (ROWS - 1) / 2 + pointer.y * 0.6;
+  const camRx = 0.22 + Math.sin(time * 0.55) * 0.08 + pointer.y * 0.62;
+  const camRy = time * 0.45 + pointer.x * 0.85;
 
-  // Stem from bottom-left into leaf base
-  for (let i = 0; i <= 14; i++) {
-    const u = i / 14;
-    const sx = cx - 13 + u * 6.5 + sway * u * 0.25;
-    const sy = cy + 5.2 - u * 2.2;
-    plot(grid, sx, sy, u < 0.5 ? "/" : "-", "structure", 0.8, 0.4);
-  }
-
-  // Leaf blade along curved midrib from u = 0 (base) to u = 1 (pointed tip)
-  const steps = 64;
-  for (let i = 0; i <= steps; i++) {
-    const u = i / steps;
-    const mx = cx - 6.5 + u * 21.5 + sway * Math.pow(u, 1.3);
-    const my = cy + 3.0 - u * 6.8 - Math.sin(u * Math.PI) * 1.4;
-
-    // Central midrib
-    const ribChar = u > 0.82 ? ">" : u > 0.4 ? "/" : "-";
-    plot(grid, mx, my, ribChar, "accent", 0.88, 0.6);
-
-    // Leaf width envelope (tapered base and sharp tip)
-    const halfW = Math.pow(Math.sin(u * Math.PI), 0.78) * 5.2;
-    if (halfW > 0.35) {
-      // Perpendicular normal (rotated 90deg from tangent ~ (21.5, -6.8))
-      const nx = 0.3;
-      const ny = 0.95;
-
-      // Upper & lower leaf margins
-      const ux = mx - nx * halfW;
-      const uy = my - ny * halfW * 0.85;
-      const lx = mx + nx * halfW;
-      const ly = my + ny * halfW * 0.85;
-
-      const edgeCharU = u < 0.35 ? "/" : u < 0.72 ? "-" : "\\";
-      const edgeCharL = u < 0.35 ? "\\" : u < 0.72 ? "_" : "/";
-      plot(grid, ux, uy, edgeCharU, "structure", 0.9, 0.5);
-      plot(grid, lx, ly, edgeCharL, "structure", 0.9, 0.5);
-
-      // Lateral veins branching periodically off midrib
-      if (i > 6 && i < steps - 6 && i % 10 === 0) {
-        for (let v = 1; v <= 3; v++) {
-          const vf = v / 3.5;
-          plot(
-            grid,
-            mx - nx * halfW * vf + vf * 1.3,
-            my - ny * halfW * 0.8 * vf,
-            "-",
-            "dim",
-            0.55,
-            0.3,
-          );
-          plot(
-            grid,
-            mx + nx * halfW * vf + vf * 1.3,
-            my + ny * halfW * 0.8 * vf,
-            "\\",
-            "dim",
-            0.55,
-            0.3,
-          );
-        }
-      }
-    }
-  }
-
-  // Photosynthesis / morning dew sparkles around the leaf
-  const sparkles = [
-    [-2, -4],
-    [7, -5],
-    [13, -1],
-    [4, 4],
-    [-8, 0],
-  ];
-  sparkles.forEach(([dx, dy], idx) => {
-    const p = 0.5 + 0.5 * Math.sin(time * 3.0 + idx * 1.7);
-    if (p > 0.35) {
-      plot(
-        grid,
-        cx + dx + sway * 0.3,
-        cy + dy,
-        p > 0.75 ? "*" : "+",
-        "bright",
-        0.3 + p * 0.65,
-        0.7,
-      );
-    }
-  });
-
-  return grid;
-}
-
-// ============================================================================
-// 6. FLASK — Bubbling Erlenmeyer chemistry flask with sloshing reagent
-// ============================================================================
-function renderFlask(time: number, pointer: PointerOffset): AsciiCell[][] {
-  const grid = createGrid();
-  const ox = pointer.x * 1.2;
-  const oy = pointer.y * 0.6;
-  const cx = (COLS - 1) / 2 + ox;
-
-  const flaskLines = [
-    "       .=======.       ",
-    "        |     |        ",
-    "        |     |        ",
-    "       /       \\       ",
-    "      /         \\      ",
-    "     /           \\     ",
-    "    /             \\    ",
-    "   /               \\   ",
-    "  /                 \\  ",
-    " /                   \\ ",
-    " \\___________________/ ",
-  ];
-
-  stampArt(
+  // 1. Glass rim ring at top
+  drawCylinder3D(
     grid,
-    flaskLines,
-    ox,
-    oy + 1.2,
-    (ch) => ({
-      role: ch === "=" ? "accent" : "structure",
-      intensity: ch === "=" ? 0.9 : 0.86,
-    }),
-    0.6,
-  );
-
-  // Sloshing liquid fill inside lower half of flask (rows 8..12)
-  for (let row = 8; row <= 12; row++) {
-    const halfSpan = Math.min(9, 4 + (row - 7) * 1.15);
-    for (let dc = -Math.floor(halfSpan); dc <= Math.floor(halfSpan); dc++) {
-      const col = cx + dc;
-      if (row === 8) {
-        const wave = Math.sin(dc * 0.65 + time * 4.0);
-        plot(
-          grid,
-          col,
-          row + oy,
-          wave > 0.2 ? "~" : "-",
-          "bright",
-          0.92,
-          0.45,
-        );
-      } else {
-        const shimmer = 0.5 + 0.5 * Math.sin(dc * 0.5 + row * 1.1 - time * 2.5);
-        plot(
-          grid,
-          col,
-          row + oy,
-          shimmer > 0.65 ? "~" : ":",
-          "accent",
-          0.32 + shimmer * 0.42,
-          0.25,
-        );
-      }
-    }
-  }
-
-  // Rising reaction bubbles from liquid up through the neck & vapor sparks
-  const bubbles = [
-    { phase: 0.0, dx: -1.8, speed: 0.42 },
-    { phase: 0.33, dx: 1.4, speed: 0.5 },
-    { phase: 0.66, dx: -0.2, speed: 0.38 },
-    { phase: 0.18, dx: 0.7, speed: 0.46 },
-  ];
-
-  for (const b of bubbles) {
-    const prog = (time * b.speed + b.phase) % 1;
-    const by = 12 - prog * 11.4 + oy;
-    const squeeze = by < 7 ? 0.35 : 1.0;
-    const bx = cx + b.dx * squeeze + Math.sin(time * 4 + b.phase * 9) * 0.45;
-    const ch = by < 2.4 ? (prog > 0.9 ? "." : "*") : prog > 0.55 ? "O" : "o";
-    plot(grid, bx, by, ch, "bright", 0.5 + (1 - prog) * 0.5, 0.85);
-  }
-
-  return grid;
-}
-
-// ============================================================================
-// 7. MICROSCOPE — Optical lab microscope with animated illuminated specimen
-// ============================================================================
-function renderMicroscope(time: number, pointer: PointerOffset): AsciiCell[][] {
-  const grid = createGrid();
-  const ox = pointer.x * 1.2;
-  const oy = pointer.y * 0.6;
-  const cx = (COLS - 1) / 2 + ox;
-
-  const scopeLines = [
-    "        .==.           ",
-    "       /  /            ",
-    "      /  /  .---.      ",
-    "     /  /  /     \\     ",
-    "    [==]  |   (O) |    ",
-    "     ||    \\     /     ",
-    "    /||\\    '--. \\     ",
-    "                | |    ",
-    "   ======       | |    ",
-    "     ..        /  /    ",
-    "    (==)_____.'  /     ",
-    "  .=============.      ",
-  ];
-
-  stampArt(
-    grid,
-    scopeLines,
-    ox,
-    oy,
-    (ch) => {
-      if (ch === "O") return { role: "bright", intensity: 0.96 };
-      if (ch === "=" || ch === "[" || ch === "]")
-        return { role: "accent", intensity: 0.88 };
-      return { role: "structure", intensity: 0.84 };
-    },
-    0.5,
-  );
-
-  // Glowing illuminated specimen & shimmering condenser light beam
-  const pulse = 0.5 + 0.5 * Math.sin(time * 4.2);
-  plot(
-    grid,
-    cx - 6,
-    9 + oy,
-    pulse > 0.5 ? "*" : "+",
-    "bright",
-    0.65 + pulse * 0.35,
-    0.9,
-  );
-  plot(
-    grid,
-    cx - 5,
-    9 + oy,
-    pulse > 0.7 ? "@" : "o",
-    "bright",
-    0.7 + pulse * 0.3,
-    0.9,
-  );
-  plot(
-    grid,
-    cx - 6,
-    10 + oy,
-    pulse > 0.5 ? ":" : ".",
+    { x: 0, y: -0.92, z: 0 },
+    { x: 0, y: -0.84, z: 0 },
+    0.26,
+    0.21,
+    5,
+    24,
+    camRx,
+    camRy,
     "accent",
-    0.45 + pulse * 0.45,
-    0.7,
+    { zBias: 0.08 },
   );
 
-  // Subtle focus shimmer near eyepiece
-  if (pulse > 0.45) {
-    plot(grid, cx - 2, 1 + oy, "*", "accent", 0.4 + pulse * 0.5, 0.8);
+  // 2. Cylindrical glass neck (translucent rim-lit)
+  drawCylinder3D(
+    grid,
+    { x: 0, y: -0.84, z: 0 },
+    { x: 0, y: -0.34, z: 0 },
+    0.19,
+    0.2,
+    14,
+    28,
+    camRx,
+    camRy,
+    "structure",
+    { glass: true, zBias: 0.05 },
+  );
+
+  // 3. Conical sloping glass body (translucent rim-lit)
+  drawCylinder3D(
+    grid,
+    { x: 0, y: -0.34, z: 0 },
+    { x: 0, y: 0.82, z: 0 },
+    0.2,
+    0.84,
+    30,
+    40,
+    camRx,
+    camRy,
+    "structure",
+    { glass: true, zBias: 0.05 },
+  );
+
+  // 4. Flat glass base rim
+  for (let i = 0; i < 44; i++) {
+    const a = (i / 44) * Math.PI * 2;
+    const w = rotate3D({ x: Math.cos(a) * 0.84, y: 0.84, z: Math.sin(a) * 0.84 }, camRx, camRy);
+    const pr = projectPoint(w);
+    const d = clamp((w.z + 1) / 2, 0, 1);
+    plot(grid, pr.col, pr.row, d > 0.45 ? "=" : "-", "structure", 0.35 + d * 0.55, pr.z + 0.06);
+  }
+
+  // 5. Sloshing 3D cobalt chemical reagent inside lower cone (y = 0.18..0.80)
+  const sloshTilt = Math.sin(time * 2.8) * 0.08;
+  drawCylinder3D(
+    grid,
+    { x: 0, y: 0.22, z: 0 },
+    { x: 0, y: 0.79, z: 0 },
+    0.48,
+    0.78,
+    14,
+    32,
+    camRx,
+    camRy,
+    "accent",
+    { zBias: -0.02 },
+  );
+
+  // Shimmering liquid meniscus disc
+  for (let ir = 1; ir <= 6; ir++) {
+    const rf = (ir / 6) * 0.49;
+    const segs = 8 + ir * 5;
+    for (let j = 0; j < segs; j++) {
+      const a = (j / segs) * Math.PI * 2;
+      const lx = Math.cos(a) * rf;
+      const lz = Math.sin(a) * rf;
+      const wave = Math.sin(lx * 7 + time * 4.2) * 0.03 + lx * sloshTilt;
+      const w = rotate3D({ x: lx, y: 0.22 + wave, z: lz }, camRx, camRy);
+      const pr = projectPoint(w);
+      plot(grid, pr.col, pr.row, ir === 6 ? "~" : "-", "bright", ir === 6 ? 0.95 : 0.65, pr.z + 0.03);
+    }
+  }
+
+  // 6. Rising 3D bubbles & vapor sparks popping above the rim
+  for (let i = 0; i < 7; i++) {
+    const prog = (time * (0.34 + (i % 3) * 0.09) + i * 0.17) % 1;
+    const by = 0.72 - prog * 1.88;
+    const maxR = by < -0.2 ? 0.08 : 0.28;
+    const a = time * 2.4 + i * 2.1;
+    const bx = Math.cos(a) * maxR * (0.4 + (i % 2) * 0.45);
+    const bz = Math.sin(a) * maxR * (0.4 + (i % 2) * 0.45);
+    const w = rotate3D({ x: bx, y: by, z: bz }, camRx, camRy);
+    const pr = projectPoint(w);
+    const ch = by < -0.92 ? (prog > 0.9 ? "." : "*") : prog > 0.5 ? "O" : "o";
+    plot(grid, pr.col, pr.row, ch, "bright", 0.45 + (1 - prog) * 0.55, pr.z + 0.14);
   }
 
   return grid;
 }
 
 // ============================================================================
-// 8. TELESCOPE — Refracting observatory telescope on tripod + twinkling stars
+// 7. MICROSCOPE — True 3D sculpted optical microscope + illuminated light cone
 // ============================================================================
-function renderTelescope(time: number, pointer: PointerOffset): AsciiCell[][] {
+function renderMicroscope(time: number, pointer: PointerState): AsciiCell[][] {
   const grid = createGrid();
-  const ox = pointer.x * 1.2;
-  const oy = pointer.y * 0.6;
-  const cx = (COLS - 1) / 2 + ox;
+  const camRx = 0.16 + Math.sin(time * 0.45) * 0.08 + pointer.y * 0.58;
+  const camRy = Math.sin(time * 0.55) * 0.48 + pointer.x * 0.88;
 
-  const scopeLines = [
-    "                .---/==|",
-    "           .---'   /  / ",
-    "      .---'  o    /  /  ",
-    "  ==:'          .'--'   ",
-    "      '---..__.'        ",
-    "           (#)          ",
-    "          / | \\         ",
-    "         /  |  \\        ",
-    "        /   |   \\       ",
-    "       /    |    \\      ",
+  // Angled eyepiece & main optical body tube
+  drawCylinder3D(grid, { x: -0.05, y: -0.98, z: 0 }, { x: -0.14, y: -0.78, z: 0 }, 0.075, 0.075, 6, 14, camRx, camRy, "accent");
+  drawCylinder3D(grid, { x: -0.14, y: -0.78, z: 0 }, { x: -0.34, y: -0.22, z: 0 }, 0.11, 0.11, 16, 18, camRx, camRy, "structure");
+
+  // Revolving objective turret + objective lens pointing at specimen
+  drawSphere3D(grid, { x: -0.36, y: -0.18, z: 0 }, 0.13, 14, 8, camRx, camRy, "accent", { zBias: 0.04 });
+  drawCylinder3D(grid, { x: -0.38, y: -0.08, z: 0 }, { x: -0.4, y: 0.12, z: 0 }, 0.06, 0.045, 7, 12, camRx, camRy, "bright");
+
+  // Curved 3D C-arm sweeping smoothly down the right side
+  const armSteps = 28;
+  for (let i = 0; i <= armSteps; i++) {
+    const f = i / armSteps;
+    const a = -1.25 + f * 2.55;
+    const p: Vec3 = {
+      x: 0.08 + Math.cos(a) * 0.46,
+      y: 0.1 + Math.sin(a) * 0.64,
+      z: 0,
+    };
+    drawSphere3D(grid, p, 0.075, 8, 6, camRx, camRy, "structure");
+  }
+
+  // Focus knob on C-arm
+  drawCylinder3D(grid, { x: 0.48, y: -0.02, z: -0.16 }, { x: 0.48, y: -0.02, z: 0.16 }, 0.11, 0.11, 6, 16, camRx, camRy, "accent", { zBias: 0.06 });
+
+  // Horizontal 3D specimen stage plate
+  drawCylinder3D(grid, { x: -0.34, y: 0.34, z: 0 }, { x: -0.34, y: 0.4, z: 0 }, 0.38, 0.38, 4, 28, camRx, camRy, "structure");
+
+  // Glowing animated specimen slide + rising volumetric light cone from condenser lamp
+  const pulse = 0.5 + 0.5 * Math.sin(time * 4.0);
+  drawSphere3D(grid, { x: -0.38, y: 0.31, z: 0 }, 0.07 + pulse * 0.02, 10, 6, camRx, camRy, "bright", { zBias: 0.14 });
+  drawCylinder3D(grid, { x: -0.38, y: 0.42, z: 0 }, { x: -0.38, y: 0.72, z: 0 }, 0.05, 0.16, 10, 14, camRx, camRy, "accent", { glass: true });
+  drawSphere3D(grid, { x: -0.38, y: 0.74, z: 0 }, 0.08, 10, 6, camRx, camRy, "bright", { zBias: 0.08 });
+
+  // Sturdy 3D base
+  drawCylinder3D(grid, { x: -0.58, y: 0.84, z: 0 }, { x: 0.48, y: 0.84, z: 0 }, 0.12, 0.14, 16, 16, camRx, camRy, "structure");
+
+  return grid;
+}
+
+// ============================================================================
+// 8. TELESCOPE — True 3D refracting telescope on 3D tripod + 3D starfield
+// ============================================================================
+function renderTelescope(time: number, pointer: PointerState): AsciiCell[][] {
+  const grid = createGrid();
+  const camRx = 0.16 + Math.sin(time * 0.45) * 0.08 + pointer.y * 0.58;
+  const camRy = Math.sin(time * 0.5) * 0.46 + pointer.x * 0.88;
+
+  // Main tapered 3D refracting optical barrel aimed upper-right
+  drawCylinder3D(grid, { x: -0.78, y: 0.12, z: 0 }, { x: 0.62, y: -0.52, z: 0 }, 0.075, 0.17, 26, 20, camRx, camRy, "structure");
+  // Dew shield / lens hood in cobalt accent
+  drawCylinder3D(grid, { x: 0.56, y: -0.49, z: 0 }, { x: 0.82, y: -0.61, z: 0 }, 0.185, 0.21, 9, 22, camRx, camRy, "accent", { zBias: 0.05 });
+  // Eyepiece at lower-left
+  drawCylinder3D(grid, { x: -0.92, y: 0.18, z: 0 }, { x: -0.76, y: 0.11, z: 0 }, 0.048, 0.06, 6, 12, camRx, camRy, "bright");
+  // Mini finder scope mounted parallel on top
+  drawCylinder3D(grid, { x: -0.32, y: -0.24, z: 0.05 }, { x: 0.12, y: -0.44, z: 0.05 }, 0.032, 0.045, 10, 10, camRx, camRy, "accent");
+
+  // Equatorial mount hub
+  const hub: Vec3 = { x: -0.06, y: -0.06, z: 0 };
+  drawSphere3D(grid, hub, 0.12, 12, 8, camRx, camRy, "bright", { zBias: 0.08 });
+
+  // Three real 3D spreading tripod legs (1 forward, 2 rearward in 3D space!)
+  const legs: Vec3[] = [
+    { x: -0.58, y: 0.92, z: 0.36 },
+    { x: 0.44, y: 0.92, z: 0.24 },
+    { x: -0.04, y: 0.92, z: -0.52 },
   ];
+  for (const foot of legs) {
+    drawCylinder3D(grid, hub, foot, 0.04, 0.03, 18, 10, camRx, camRy, "structure");
+  }
 
-  stampArt(
-    grid,
-    scopeLines,
-    ox - 2,
-    oy + 1.2,
-    (ch) => {
-      if (ch === "#" || ch === "o") return { role: "bright", intensity: 0.95 };
-      if (ch === "=" || ch === "(" || ch === ")")
-        return { role: "accent", intensity: 0.88 };
-      return { role: "structure", intensity: 0.85 };
-    },
-    0.55,
-  );
-
-  // Twinkling night sky starfield where the lens is aimed
-  const stars = [
-    { x: 10, y: 1.5, ph: 0.0, spd: 3.1 },
-    { x: 14.5, y: 2.5, ph: 1.4, spd: 2.4 },
-    { x: 12.5, y: 4.8, ph: 2.8, spd: 3.6 },
-    { x: 6.5, y: 1.2, ph: 4.1, spd: 2.7 },
-    { x: -12, y: 2.2, ph: 0.8, spd: 2.2 },
-    { x: -8.5, y: 1.0, ph: 3.5, spd: 3.3 },
-    { x: 15.5, y: 6.5, ph: 2.0, spd: 2.9 },
+  // 3D parallax twinkling starfield in upper sky
+  const stars: Array<{ p: Vec3; ph: number; spd: number }> = [
+    { p: { x: 0.95, y: -0.82, z: 0.2 }, ph: 0.0, spd: 3.1 },
+    { p: { x: 1.15, y: -0.45, z: -0.25 }, ph: 1.4, spd: 2.5 },
+    { p: { x: 0.55, y: -0.94, z: -0.35 }, ph: 2.8, spd: 3.6 },
+    { p: { x: -0.85, y: -0.78, z: -0.2 }, ph: 0.9, spd: 2.3 },
+    { p: { x: 0.1, y: -0.92, z: 0.35 }, ph: 4.1, spd: 2.9 },
+    { p: { x: 1.1, y: -0.08, z: 0.3 }, ph: 2.1, spd: 3.3 },
+    { p: { x: -0.45, y: -0.68, z: 0.4 }, ph: 3.4, spd: 2.7 },
   ];
-
   for (const s of stars) {
     const tw = 0.5 + 0.5 * Math.sin(time * s.spd + s.ph);
-    const ch = tw > 0.78 ? "*" : tw > 0.45 ? "+" : ".";
-    plot(
-      grid,
-      cx + s.x,
-      s.y + oy,
-      ch,
-      tw > 0.6 ? "bright" : "accent",
-      0.32 + tw * 0.68,
-      0.8,
-    );
+    const w = rotate3D(s.p, camRx, camRy);
+    const pr = projectPoint(w);
+    const ch = tw > 0.76 ? "*" : tw > 0.45 ? "+" : ".";
+    plot(grid, pr.col, pr.row, ch, tw > 0.58 ? "bright" : "accent", 0.32 + tw * 0.68, pr.z + 0.1);
   }
 
   return grid;
 }
 
 // ============================================================================
-// 9. ROCKET — Soaring space rocket with flickering plasma plume & starfield
+// 9. ROCKET — True 3D revolved rocket with 4 delta fins, porthole & plasma plume
 // ============================================================================
-function renderRocket(time: number, pointer: PointerOffset): AsciiCell[][] {
+function renderRocket(time: number, pointer: PointerState): AsciiCell[][] {
   const grid = createGrid();
-  const bobY = Math.sin(time * 2.8) * 0.45 + pointer.y * 0.6;
-  const ox = pointer.x * 1.3;
-  const cx = (COLS - 1) / 2 + ox;
+  const camRx = 0.14 + Math.sin(time * 0.6) * 0.08 + pointer.y * 0.58;
+  const camRy = time * 0.65 + pointer.x * 0.88;
+  const bob = Math.sin(time * 3.0) * 0.045;
 
-  const rocketLines = [
-    "     ^     ",
-    "    / \\    ",
-    "   /   \\   ",
-    "   |===|   ",
-    "   |(O)|   ",
-    "   |   |   ",
-    "  /|   |\\  ",
-    " /_|===|_\\ ",
-    "   /___\\   ",
-  ];
+  // Ogive 3D nosecone (smooth curved surface of revolution)
+  const noseSteps = 12;
+  for (let i = 0; i < noseSteps; i++) {
+    const f0 = i / noseSteps;
+    const f1 = (i + 1) / noseSteps;
+    const r0 = Math.pow(f0, 0.68) * 0.24;
+    const r1 = Math.pow(f1, 0.68) * 0.24;
+    drawCylinder3D(
+      grid,
+      { x: 0, y: -0.98 + f0 * 0.44 + bob, z: 0 },
+      { x: 0, y: -0.98 + f1 * 0.44 + bob, z: 0 },
+      r0,
+      r1,
+      3,
+      20,
+      camRx,
+      camRy,
+      f0 < 0.42 ? "accent" : "structure",
+    );
+  }
 
-  stampArt(
+  // Main cylindrical fuselage
+  drawCylinder3D(
     grid,
-    rocketLines,
-    ox,
-    bobY - 1.4,
-    (ch) => {
-      if (ch === "O" || ch === "^") return { role: "bright", intensity: 0.98 };
-      if (ch === "=" || ch === "(" || ch === ")")
-        return { role: "accent", intensity: 0.9 };
-      return { role: "structure", intensity: 0.88 };
-    },
-    0.7,
+    { x: 0, y: -0.54 + bob, z: 0 },
+    { x: 0, y: 0.32 + bob, z: 0 },
+    0.24,
+    0.24,
+    22,
+    26,
+    camRx,
+    camRy,
+    "structure",
   );
 
-  // Dynamic flickering ASCII exhaust plume below nozzle (rows 10..13)
-  const flameGlyphs = ["V", "v", "*", "+", ":", "."];
-  for (let r = 0; r < 4; r++) {
-    const row = 10.5 + r + bobY;
-    const spread = Math.max(0, 2 - Math.floor(r / 1.4));
-    for (let dc = -spread; dc <= spread; dc++) {
-      const hash = Math.abs(
-        Math.floor(
-          Math.sin((dc + 7) * 19.3 + r * 41.7 + Math.floor(time * 16)) * 43758.5,
-        ),
-      );
-      const idx = Math.min(flameGlyphs.length - 1, r + (hash % 2));
-      if (r === 3 && hash % 2 === 0 && dc !== 0) continue;
+  // Recessed cobalt porthole window on front (+Z) & back (-Z)
+  drawSphere3D(grid, { x: 0, y: -0.22 + bob, z: 0.21 }, 0.09, 12, 8, camRx, camRy, "bright", { zBias: 0.08 });
+  drawSphere3D(grid, { x: 0, y: -0.22 + bob, z: -0.21 }, 0.09, 12, 8, camRx, camRy, "bright", { zBias: 0.08 });
+
+  // 4 symmetric swept 3D delta stabilizer fins around tail
+  for (let fIdx = 0; fIdx < 4; fIdx++) {
+    const a = (fIdx / 4) * Math.PI * 2;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    for (let u = 0; u <= 8; u++) {
+      const uf = u / 8; // 0 = top of fin, 1 = bottom
+      const y = -0.02 + uf * 0.44 + bob;
+      const outerR = 0.24 + Math.pow(uf, 0.8) * 0.28;
+      for (let rStep = 0; rStep <= 5; rStep++) {
+        const rad = 0.24 + (outerR - 0.24) * (rStep / 5);
+        const w = rotate3D({ x: ca * rad, y, z: sa * rad }, camRx, camRy);
+        const pr = projectPoint(w);
+        const d = clamp((w.z + 0.8) / 1.6, 0, 1);
+        plot(grid, pr.col, pr.row, rStep === 5 ? "#" : "=", "accent", 0.45 + d * 0.55, pr.z + 0.04);
+      }
+    }
+  }
+
+  // Conical engine nozzle
+  drawCylinder3D(
+    grid,
+    { x: 0, y: 0.32 + bob, z: 0 },
+    { x: 0, y: 0.48 + bob, z: 0 },
+    0.16,
+    0.2,
+    6,
+    18,
+    camRx,
+    camRy,
+    "structure",
+  );
+
+  // Dynamic 3D conical flickering cobalt plasma exhaust plume
+  const flameChars = ["@", "#", "*", "+", ":", "."];
+  for (let r = 0; r < 14; r++) {
+    const frac = r / 13;
+    const y = 0.5 + frac * 0.52 + bob;
+    const rad = (1 - frac * 0.82) * 0.18;
+    const pts = Math.max(4, Math.round(14 * (1 - frac * 0.6)));
+    for (let j = 0; j < pts; j++) {
+      const a = (j / pts) * Math.PI * 2 + time * 8;
+      const jitter = Math.sin(r * 13.7 + j * 7.1 + Math.floor(time * 22)) * 0.03;
+      const w = rotate3D({ x: Math.cos(a) * (rad + jitter), y, z: Math.sin(a) * (rad + jitter) }, camRx, camRy);
+      const pr = projectPoint(w);
+      const cIdx = clamp(Math.floor(frac * (flameChars.length - 1)), 0, flameChars.length - 1);
+      plot(grid, pr.col, pr.row, flameChars[cIdx], frac < 0.45 ? "bright" : "accent", 0.95 - frac * 0.6, pr.z + 0.05);
+    }
+  }
+
+  // Streaming 3D starfield passing downward
+  for (let i = 0; i < 12; i++) {
+    const spd = 0.35 + (i % 4) * 0.14;
+    const sy = (((time * spd + i * 0.19) % 1) - 0.5) * 2.1;
+    const a = i * 2.1;
+    const rad = 0.75 + (i % 3) * 0.22;
+    const w = rotate3D({ x: Math.cos(a) * rad, y: sy, z: Math.sin(a) * rad }, camRx * 0.4, camRy * 0.3);
+    const pr = projectPoint(w);
+    plot(grid, pr.col, pr.row, spd > 0.55 ? "|" : "+", spd > 0.55 ? "accent" : "dim", 0.35 + spd * 0.65, pr.z - 0.3);
+  }
+
+  return grid;
+}
+
+// ============================================================================
+// 10. MATH — True 3D extruded Sigma & Pi + 3D sine ribbon + orbiting operators
+// ============================================================================
+function renderMath(time: number, pointer: PointerState): AsciiCell[][] {
+  const grid = createGrid();
+  const camRx = 0.16 + Math.sin(time * 0.5) * 0.1 + pointer.y * 0.6;
+  const camRy = Math.sin(time * 0.6) * 0.48 + pointer.x * 0.88;
+
+  // 3D Extruded Sigma (left-center)
+  drawExtrudedBar3D(grid, { x: -0.88, y: -0.66, z: 0 }, { x: -0.22, y: -0.66, z: 0 }, 0.06, 0.14, 14, camRx, camRy, "bright", "accent");
+  drawExtrudedBar3D(grid, { x: -0.86, y: -0.64, z: 0 }, { x: -0.44, y: -0.22, z: 0 }, 0.06, 0.14, 12, camRx, camRy, "structure", "dim");
+  drawExtrudedBar3D(grid, { x: -0.44, y: -0.22, z: 0 }, { x: -0.86, y: 0.2, z: 0 }, 0.06, 0.14, 12, camRx, camRy, "structure", "dim");
+  drawExtrudedBar3D(grid, { x: -0.88, y: 0.22, z: 0 }, { x: -0.22, y: 0.22, z: 0 }, 0.06, 0.14, 14, camRx, camRy, "bright", "accent");
+
+  // 3D Extruded Pi (right-center)
+  drawExtrudedBar3D(grid, { x: 0.16, y: -0.66, z: 0 }, { x: 0.94, y: -0.66, z: 0 }, 0.065, 0.14, 16, camRx, camRy, "bright", "accent");
+  drawExtrudedBar3D(grid, { x: 0.36, y: -0.62, z: 0 }, { x: 0.36, y: 0.22, z: 0 }, 0.06, 0.14, 16, camRx, camRy, "structure", "dim");
+  drawExtrudedBar3D(grid, { x: 0.74, y: -0.62, z: 0 }, { x: 0.74, y: 0.18, z: 0 }, 0.06, 0.14, 16, camRx, camRy, "structure", "dim");
+  drawExtrudedBar3D(grid, { x: 0.74, y: 0.18, z: 0 }, { x: 0.88, y: 0.24, z: 0 }, 0.055, 0.12, 6, camRx, camRy, "accent", "dim");
+
+  // Live 3D undulating sine-wave ribbon floating below
+  for (let i = 0; i <= 68; i++) {
+    const u = i / 68;
+    const x = (u - 0.5) * 2.25;
+    const ph = u * Math.PI * 4.2 - time * 3.0;
+    for (let dz = -1; dz <= 1; dz++) {
+      const y = 0.68 + Math.sin(ph + dz * 0.25) * 0.16;
+      const z = dz * 0.14 + Math.cos(ph) * 0.08;
+      const w = rotate3D({ x, y, z }, camRx, camRy);
+      const pr = projectPoint(w);
+      const crest = Math.abs(Math.sin(ph));
       plot(
         grid,
-        cx + dc,
-        row,
-        flameGlyphs[idx],
-        r < 2 ? "bright" : "accent",
-        0.92 - r * 0.18,
-        0.65,
+        pr.col,
+        pr.row,
+        dz === 0 ? (crest > 0.68 ? "=" : "~") : ".",
+        dz === 0 && crest > 0.65 ? "bright" : "accent",
+        (dz === 0 ? 0.55 : 0.3) + crest * 0.4,
+        pr.z,
       );
     }
   }
 
-  // Passing starfield streaming downward to convey flight
-  const stars = [
-    { x: -13, phase: 0.1, spd: 0.35 },
-    { x: -8.5, phase: 0.6, spd: 0.48 },
-    { x: 9, phase: 0.3, spd: 0.42 },
-    { x: 13.5, phase: 0.8, spd: 0.32 },
-    { x: -11, phase: 0.85, spd: 0.28 },
-    { x: 11.5, phase: 0.5, spd: 0.52 },
-  ];
-  for (const s of stars) {
-    const sy = ((time * s.spd + s.phase) % 1) * (ROWS - 1);
-    plot(
-      grid,
-      cx + s.x,
-      sy,
-      s.spd > 0.44 ? "|" : s.spd > 0.36 ? "+" : ".",
-      s.spd > 0.44 ? "accent" : "dim",
-      0.35 + s.spd * 0.9,
-      0.2,
+  // Orbiting 3D pure-ASCII math operators
+  const ops = ["+", "-", "*", "/", "=", "^", "%", "x"];
+  ops.forEach((op, i) => {
+    const a = time * 0.75 + (i / ops.length) * Math.PI * 2;
+    const w = rotate3D(
+      { x: Math.cos(a) * 1.12, y: -0.15 + Math.sin(a * 2) * 0.45, z: Math.sin(a) * 0.52 },
+      camRx,
+      camRy,
     );
-  }
-
-  return grid;
-}
-
-// ============================================================================
-// 10. MATH — Sculptural ASCII Sigma, Pi, live rippling sine wave & operators
-// ============================================================================
-function renderMath(time: number, pointer: PointerOffset): AsciiCell[][] {
-  const grid = createGrid();
-  const ox = pointer.x * 1.2;
-  const oy = pointer.y * 0.6;
-  const cx = (COLS - 1) / 2 + ox;
-
-  const symbols = [
-    "  .=====.       .=========.  ",
-    "   \\               ||  ||    ",
-    "    >              ||  ||    ",
-    "   /               ||  ||    ",
-    "  '====='          ||  '\\   ",
-  ];
-
-  stampArt(
-    grid,
-    symbols,
-    ox,
-    oy - 2.0,
-    (ch) => ({
-      role: ch === "=" || ch === ">" ? "bright" : "structure",
-      intensity: ch === "=" || ch === ">" ? 0.95 : 0.88,
-    }),
-    0.7,
-  );
-
-  // Live oscillating sine wave across lower canvas
-  const waveYBase = 11.2 + oy;
-  for (let c = 4; c <= COLS - 5; c++) {
-    const phase = c * 0.32 - time * 3.0;
-    const wy = waveYBase + Math.sin(phase) * 1.55;
-    const slope = Math.cos(phase);
-    const ch = slope > 0.55 ? "\\" : slope < -0.55 ? "/" : "~";
-    const crest = Math.abs(Math.sin(phase));
-    plot(
-      grid,
-      c,
-      wy,
-      ch,
-      crest > 0.72 ? "bright" : "accent",
-      0.5 + crest * 0.45,
-      0.6,
-    );
-  }
-
-  // Orbiting pure-ASCII math operators (+, -, *, /, =, ^, %)
-  const ops = [
-    { ch: "+", x: -1.2, y: 4.5, ph: 0.2 },
-    { ch: "=", x: -1.0, y: 7.2, ph: 1.5 },
-    { ch: "*", x: -14.5, y: 3.0, ph: 2.6 },
-    { ch: "/", x: 14.5, y: 3.2, ph: 3.9 },
-    { ch: "^", x: 15.2, y: 7.5, ph: 4.8 },
-    { ch: "%", x: -15.0, y: 7.6, ph: 5.5 },
-  ];
-  for (const op of ops) {
-    const bob = Math.sin(time * 2.4 + op.ph) * 0.55;
-    const glow = 0.5 + 0.5 * Math.sin(time * 3.1 + op.ph);
-    plot(
-      grid,
-      cx + op.x,
-      op.y + bob + oy,
-      op.ch,
-      glow > 0.58 ? "bright" : "accent",
-      0.42 + glow * 0.55,
-      0.75,
-    );
-  }
+    const pr = projectPoint(w);
+    const d = clamp((w.z + 0.8) / 1.6, 0, 1);
+    plot(grid, pr.col, pr.row, op, d > 0.55 ? "bright" : "accent", 0.35 + d * 0.65, pr.z + 0.12);
+  });
 
   return grid;
 }
@@ -1035,12 +1149,11 @@ function extractPoints(grid: AsciiCell[][]): ActivePoint[] {
           col: c,
           row: r,
           cell,
-          angle: Math.atan2((r - cy) * 1.9, c - cx),
+          angle: Math.atan2((r - cy) * 2.1, c - cx),
         });
       }
     }
   }
-  // Sort radially by angle so morph trajectories swirl coherently instead of crossing chaotically
   pts.sort((a, b) => a.angle - b.angle);
   return pts;
 }
@@ -1050,9 +1163,7 @@ function easeInOutCubic(t: number): number {
 }
 
 /**
- * Fluid particle-swarm morph between two live ASCII grids.
- * Active cells glide along gentle swirling arcs, glinting through pure-ASCII
- * sparks mid-flight before locking seamlessly into the target sculpture.
+ * Fluid 3D particle-swarm morph between two 65x25 live ASCII sculptures.
  */
 export function morphGrids(
   fromGrid: AsciiCell[][],
@@ -1078,20 +1189,18 @@ export function morphGrids(
     const a = src[Math.floor((i * src.length) / count)];
     const b = dst[Math.floor((i * dst.length) / count)];
 
-    // Base linear travel + gentle coherent swirl perpendicular to travel vector
     const dx = b.col - a.col;
     const dy = b.row - a.row;
-    const swirl = arcBell * 0.24 * Math.sin(i * 0.7 + time * 3.0);
+    const swirl = arcBell * 0.22 * Math.sin(i * 0.45 + time * 3.2);
 
     const col = a.col + dx * ease - dy * swirl;
-    const row = a.row + dy * ease + dx * swirl * 0.45;
-    const z = a.cell.z * (1 - ease) + b.cell.z * ease + arcBell * 0.2;
+    const row = a.row + dy * ease + dx * swirl * 0.42;
+    const z = a.cell.z * (1 - ease) + b.cell.z * ease + arcBell * 0.22;
 
-    // Mid-flight ASCII energy spark, then cleanly resolve to target glyph
     let char: string;
     let role: CellRole;
-    if (ease > 0.26 && ease < 0.74) {
-      const sparkIdx = (i + Math.floor(time * 18)) % MORPH_SPARKS.length;
+    if (ease > 0.24 && ease < 0.76) {
+      const sparkIdx = (i + Math.floor(time * 20)) % MORPH_SPARKS.length;
       char = MORPH_SPARKS[sparkIdx];
       role = sparkIdx < 2 ? "bright" : "accent";
     } else {
@@ -1101,14 +1210,38 @@ export function morphGrids(
     }
 
     const intensity =
-      a.cell.intensity * (1 - ease) +
-      b.cell.intensity * ease +
-      arcBell * 0.12;
+      a.cell.intensity * (1 - ease) + b.cell.intensity * ease + arcBell * 0.1;
 
     plot(out, col, row, char, role, intensity, z);
   }
 
   return out;
+}
+
+/** Subtle cursor proximity highlight that gently energizes nearby ASCII cells. */
+export function applyCursorHighlight(
+  grid: AsciiCell[][],
+  pointer: PointerState,
+): AsciiCell[][] {
+  if (!pointer.active) return grid;
+  const px = (pointer.x * 0.5 + 0.5) * (COLS - 1);
+  const py = (pointer.y * 0.5 + 0.5) * (ROWS - 1);
+
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const cell = grid[r][c];
+      if (cell.role === "empty") continue;
+      const d = Math.hypot((c - px) * 0.55, r - py);
+      if (d < 6.5) {
+        const boost = (1 - d / 6.5) * 0.32;
+        cell.intensity = clamp(cell.intensity + boost, 0.14, 1);
+        if (boost > 0.2 && cell.role === "structure") {
+          cell.role = "accent";
+        }
+      }
+    }
+  }
+  return grid;
 }
 
 /** Boot-up center-outward pure-ASCII materialize reveal. */

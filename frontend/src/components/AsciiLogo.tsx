@@ -4,32 +4,82 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
   applyBootReveal,
+  applyCursorHighlight,
   clamp,
   morphGrids,
   STEM_SCENES,
+  type AsciiCell,
+  type CellRole,
+  type PointerState,
 } from "@/components/asciiScenes";
 
 /**
- * Living Pure-ASCII STEM Morphing Hero Emblem for Aiko.
+ * High-Resolution True-3D Pure-ASCII STEM Morphing Hero Emblem for Aiko.
  *
- * Continuously animates and fluidly particle-morphs through 10 pure 7-bit ASCII
- * science, technology, engineering, and mathematics sculptures in an infinite loop:
+ * Uses fine-grained 65x25 pure 7-bit ASCII (0x20..0x7E) rendered with run-length
+ * span grouping for crisp 30fps performance:
+ * - Cycles smoothly through 10 true-3D rotating STEM sculptures:
  *   Atom -> Cell -> DNA -> Protein -> Leaf -> Flask -> Microscope -> Telescope -> Rocket -> Math -> Atom
- *
- * - Clicking the emblem smoothly triggers an immediate morph to the next sculpture.
- * - Pointer movement gently tilts the 3D/parallax perspective.
- * - Strictly printable 7-bit ASCII characters (0x20..0x7E) — zero Unicode glyphs.
- * - Respects `prefers-reduced-motion` (shows crisp static 3D Atom).
+ * - Hover smoothly orbits the 3D camera + subtly illuminates nearby characters.
+ * - Drag rotates freely in 3D with spring return; click morphs immediately to the next sculpture.
+ * - Respects `prefers-reduced-motion`.
  */
 
-const HOLD_SEC = 3.4;
+const HOLD_SEC = 3.8;
 const MORPH_SEC = 0.95;
+const OPACITY_BUCKETS = [0.24, 0.44, 0.64, 0.84, 1.0];
 
 interface CycleState {
   fromIdx: number;
   toIdx: number;
-  morphProgress: number; // 0 = holding fromIdx, 0..1 = morphing to toIdx
+  morphProgress: number;
   phaseElapsed: number;
+}
+
+interface SpanRun {
+  text: string;
+  role: CellRole;
+  opacity: number;
+}
+
+function bucketOpacity(intensity: number): number {
+  const idx = clamp(
+    Math.round(intensity * (OPACITY_BUCKETS.length - 1)),
+    0,
+    OPACITY_BUCKETS.length - 1,
+  );
+  return OPACITY_BUCKETS[idx];
+}
+
+function groupRowRuns(line: AsciiCell[]): SpanRun[] {
+  const runs: SpanRun[] = [];
+  for (let i = 0; i < line.length; i++) {
+    const cell = line[i];
+    const role: CellRole = cell.char === " " ? "empty" : cell.role;
+    const opacity = role === "empty" ? 1 : bucketOpacity(cell.intensity);
+    const prev = runs[runs.length - 1];
+    if (prev && prev.role === role && prev.opacity === opacity) {
+      prev.text += cell.char;
+    } else {
+      runs.push({ text: cell.char, role, opacity });
+    }
+  }
+  return runs;
+}
+
+function roleClassName(role: CellRole): string {
+  switch (role) {
+    case "bright":
+      return "text-blue-600 font-bold";
+    case "accent":
+      return "text-blue-500 font-medium";
+    case "structure":
+      return "text-slate-800";
+    case "dim":
+      return "text-slate-400";
+    default:
+      return "";
+  }
 }
 
 export function AsciiLogo() {
@@ -45,8 +95,29 @@ export function AsciiLogo() {
   });
   const [activeLabel, setActiveLabel] = useState(STEM_SCENES[0].label);
 
-  const targetPointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-  const smoothPointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  // Interactive 3D hover + drag orbit state with smooth velocity damping
+  const targetPointerRef = useRef<PointerState>({ x: 0, y: 0, active: false });
+  const smoothPointerRef = useRef<PointerState>({ x: 0, y: 0, active: false });
+  const dragRef = useRef<{
+    dragging: boolean;
+    moved: boolean;
+    startX: number;
+    startY: number;
+    baseOffsetX: number;
+    baseOffsetY: number;
+    offsetX: number;
+    offsetY: number;
+  }>({
+    dragging: false,
+    moved: false,
+    startX: 0,
+    startY: 0,
+    baseOffsetX: 0,
+    baseOffsetY: 0,
+    offsetX: 0,
+    offsetY: 0,
+  });
+
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -67,7 +138,7 @@ export function AsciiLogo() {
     let rafId = 0;
     let start: number | null = null;
     let lastRender = 0;
-    const targetFrameMs = 1000 / 28; // crisp 28fps kinetic ASCII motion
+    const targetFrameMs = 1000 / 30; // smooth 30fps 3D kinetic ASCII
 
     const tick = (now: number) => {
       if (start === null) {
@@ -79,13 +150,30 @@ export function AsciiLogo() {
         const dt = Math.min((now - lastRender) / 1000, 0.08);
         const elapsed = (now - start) / 1000;
 
-        // Smooth pointer parallax lerp
-        smoothPointerRef.current.x +=
-          (targetPointerRef.current.x - smoothPointerRef.current.x) * 0.14;
-        smoothPointerRef.current.y +=
-          (targetPointerRef.current.y - smoothPointerRef.current.y) * 0.14;
+        // Spring-damped decay of drag offset once released
+        if (!dragRef.current.dragging) {
+          dragRef.current.offsetX *= 0.92;
+          dragRef.current.offsetY *= 0.92;
+        }
 
-        // Advance STEM cycle state machine (hold -> particle morph -> next scene)
+        const goalX = clamp(
+          targetPointerRef.current.x + dragRef.current.offsetX,
+          -2.4,
+          2.4,
+        );
+        const goalY = clamp(
+          targetPointerRef.current.y + dragRef.current.offsetY,
+          -1.6,
+          1.6,
+        );
+
+        smoothPointerRef.current.x +=
+          (goalX - smoothPointerRef.current.x) * 0.16;
+        smoothPointerRef.current.y +=
+          (goalY - smoothPointerRef.current.y) * 0.16;
+        smoothPointerRef.current.active = targetPointerRef.current.active;
+
+        // Advance STEM morph cycle (pause auto-advance while user is actively dragging)
         const c = cycleRef.current;
         if (c.morphProgress > 0) {
           c.morphProgress += dt / MORPH_SEC;
@@ -96,7 +184,7 @@ export function AsciiLogo() {
             c.phaseElapsed = 0;
             setActiveLabel(STEM_SCENES[c.fromIdx].label);
           }
-        } else {
+        } else if (!dragRef.current.dragging) {
           c.phaseElapsed += dt;
           if (c.phaseElapsed >= HOLD_SEC) {
             c.morphProgress = 0.001;
@@ -115,7 +203,7 @@ export function AsciiLogo() {
     return () => cancelAnimationFrame(rafId);
   }, [reducedMotion]);
 
-  const rows = useMemo(() => {
+  const rowRuns = useMemo(() => {
     const pointer = smoothPointerRef.current;
     const c = cycleRef.current;
 
@@ -127,22 +215,67 @@ export function AsciiLogo() {
       grid = morphGrids(fromGrid, toGrid, c.morphProgress, time);
     }
 
-    return applyBootReveal(grid, reveal, time);
+    grid = applyCursorHighlight(grid, pointer);
+    grid = applyBootReveal(grid, reveal, time);
+
+    return grid.map(groupRowRuns);
   }, [time, reveal]);
+
+  function handlePointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    dragRef.current.dragging = true;
+    dragRef.current.moved = false;
+    dragRef.current.startX = e.clientX;
+    dragRef.current.startY = e.clientY;
+    dragRef.current.baseOffsetX = dragRef.current.offsetX;
+    dragRef.current.baseOffsetY = dragRef.current.offsetY;
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
 
   function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const x = clamp(((e.clientX - rect.left) / rect.width - 0.5) * 2, -1, 1);
-    const y = clamp(((e.clientY - rect.top) / rect.height - 0.5) * 2, -1, 1);
-    targetPointerRef.current = { x, y };
+    const nx = clamp(((e.clientX - rect.left) / rect.width - 0.5) * 2, -1, 1);
+    const ny = clamp(((e.clientY - rect.top) / rect.height - 0.5) * 2, -1, 1);
+    targetPointerRef.current = { x: nx, y: ny, active: true };
+
+    if (dragRef.current.dragging) {
+      const dx = e.clientX - dragRef.current.startX;
+      const dy = e.clientY - dragRef.current.startY;
+      if (Math.hypot(dx, dy) > 6) {
+        dragRef.current.moved = true;
+      }
+      dragRef.current.offsetX = clamp(
+        dragRef.current.baseOffsetX + dx / 65,
+        -2.2,
+        2.2,
+      );
+      dragRef.current.offsetY = clamp(
+        dragRef.current.baseOffsetY + dy / 65,
+        -1.4,
+        1.4,
+      );
+    }
+  }
+
+  function handlePointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    if (dragRef.current.dragging) {
+      dragRef.current.dragging = false;
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      if (!dragRef.current.moved) {
+        triggerNextMorph();
+      }
+    }
   }
 
   function handlePointerLeave() {
-    targetPointerRef.current = { x: 0, y: 0 };
+    if (!dragRef.current.dragging) {
+      targetPointerRef.current = { x: 0, y: 0, active: false };
+    }
   }
 
-  function handleClickAdvance() {
+  function triggerNextMorph() {
     if (reducedMotion) {
       const next = (cycleRef.current.fromIdx + 1) % STEM_SCENES.length;
       cycleRef.current.fromIdx = next;
@@ -157,7 +290,6 @@ export function AsciiLogo() {
       c.morphProgress = 0.001;
       c.phaseElapsed = HOLD_SEC;
     } else {
-      // If clicked mid-morph, smoothly advance target by one
       c.fromIdx = c.toIdx;
       c.toIdx = (c.fromIdx + 1) % STEM_SCENES.length;
       c.morphProgress = 0.001;
@@ -168,53 +300,41 @@ export function AsciiLogo() {
   return (
     <motion.div
       ref={containerRef}
+      onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
       onPointerLeave={handlePointerLeave}
-      onClick={handleClickAdvance}
       initial={{ opacity: 0, scale: 0.92 }}
       animate={{ opacity: 1, scale: 1 }}
-      whileTap={{ scale: 0.97 }}
       transition={{ type: "spring", stiffness: 220, damping: 24 }}
-      className="relative select-none cursor-pointer py-1"
-      aria-label={`Aiko animated pure-ASCII STEM emblem — ${activeLabel}`}
-      title={`${activeLabel} (click to morph)`}
+      className="relative select-none cursor-grab active:cursor-grabbing py-1 touch-none"
+      aria-label={`Aiko animated 3D pure-ASCII STEM emblem — ${activeLabel}`}
+      title={`${activeLabel} (drag to rotate, click to morph)`}
       role="img"
     >
-      {/* Subtle ambient halo behind the ASCII sculpture */}
+      {/* Subtle ambient glow behind the 3D ASCII sculpture */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 -z-10 mx-auto my-auto h-24 w-28 rounded-full bg-blue-500/[0.08] blur-2xl"
+        className="pointer-events-none absolute inset-0 -z-10 mx-auto my-auto h-28 w-32 rounded-full bg-blue-500/[0.08] blur-2xl"
       />
 
-      <pre className="font-mono text-[10px] sm:text-[11.5px] leading-[1.12] tracking-[0.06em] text-center">
-        {rows.map((line, rIdx) => (
+      <pre className="font-mono text-[6.5px] sm:text-[7.5px] leading-[1.06] tracking-[0.04em] text-center">
+        {rowRuns.map((runs, rIdx) => (
           <div key={rIdx} className="whitespace-pre">
-            {line.map((cell, cIdx) => {
-              if (cell.role === "empty" || cell.char === " ") {
-                return <span key={cIdx}> </span>;
-              }
-
-              let colorClass = "text-slate-600";
-              if (cell.role === "bright") {
-                colorClass = "text-blue-600 font-bold";
-              } else if (cell.role === "accent") {
-                colorClass = "text-blue-500 font-medium";
-              } else if (cell.role === "structure") {
-                colorClass = "text-slate-800";
-              } else if (cell.role === "dim") {
-                colorClass = "text-slate-400";
-              }
-
-              return (
+            {runs.map((run, idx) =>
+              run.role === "empty" ? (
+                <React.Fragment key={idx}>{run.text}</React.Fragment>
+              ) : (
                 <span
-                  key={cIdx}
-                  style={{ opacity: cell.intensity }}
-                  className={colorClass}
+                  key={idx}
+                  style={{ opacity: run.opacity }}
+                  className={roleClassName(run.role)}
                 >
-                  {cell.char}
+                  {run.text}
                 </span>
-              );
-            })}
+              ),
+            )}
           </div>
         ))}
       </pre>
