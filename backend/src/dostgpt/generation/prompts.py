@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Sequence
 from html import escape
 
@@ -10,6 +11,30 @@ from dostgpt.orchestration.schemas import IntentType, ResponseLanguage
 from dostgpt.retrieval.schemas import RetrievedChunk
 
 PROMPT_VERSION = "v3.4.0"
+
+_RR_LOCK = threading.Lock()
+_RR_COUNTERS: dict[str, int] = {}
+
+
+def pick_variant(
+    bucket: str,
+    variants: Sequence[str],
+    *,
+    recent_replies: Sequence[str] = (),
+) -> str:
+    """Round-robin across variants while skipping replies already shown in this session."""
+    if not variants:
+        return ""
+    if len(variants) == 1:
+        return variants[0]
+    used = {r.strip() for r in recent_replies if r.strip()}
+    fresh = [v for v in variants if v.strip() not in used]
+    pool = fresh if fresh else list(variants)
+    with _RR_LOCK:
+        idx = _RR_COUNTERS.get(bucket, 0)
+        _RR_COUNTERS[bucket] = idx + 1
+    return pool[idx % len(pool)]
+
 
 CHITCHAT_RESPONSE = (
     "Hello! I'm **Aiko**, your AI guide for official **DOST-SEI scholarship programs** "
@@ -19,42 +44,184 @@ CHITCHAT_RESPONSE = (
     "requirements, application steps, schedules, or partner universities!"
 )
 
-_CHITCHAT_BY_LANG: dict[ResponseLanguage, str] = {
-    "en": CHITCHAT_RESPONSE,
+_IDENTITY_RE = re.compile(
+    r"\b(?:who\s+are\s+you|sino\s+ka|kinsa\s+ka|sin-o\s+ka|what\s+can\s+you\s+do|"
+    r"introduce\s+yourself)\b",
+    re.IGNORECASE,
+)
+
+_HOW_ARE_YOU_RE = re.compile(
+    r"\b(?:how\s+are\s+you|k[au]musta(?:\s+(?:ka|na))?)\b",
+    re.IGNORECASE,
+)
+
+_GREETINGS_BY_LANG: dict[ResponseLanguage, tuple[str, ...]] = {
+    "en": (
+        "Hi there! I'm **Aiko** — ready to help with anything about DOST-SEI scholarships, "
+        "stipends, requirements, or deadlines. What are you looking into today?",
+        "Hello! Good to see you. Ask me anything about DOST-SEI undergraduate or graduate "
+        "scholarships, priority courses, or partner universities.",
+        "Hey! I'm **Aiko**, your DOST-SEI scholarship assistant. Which program or requirement "
+        "can I help you check?",
+    ),
+    "taglish": (
+        "Hello! Ako si **Aiko** — ready tumulong sa kahit anong tanong mo tungkol sa DOST-SEI "
+        "scholarships, stipends, requirements, o deadlines. Ano'ng gusto mong i-check ngayon?",
+        "Magandang araw! May tinitingnan ka bang specific DOST-SEI scholarship — Undergraduate, "
+        "JLSS, o graduate program? Sabihin mo lang!",
+        "Hi! Si **Aiko** ito. Tanungin mo lang ako tungkol sa eligibility, priority courses, "
+        "application steps, o partner universities ng DOST-SEI.",
+    ),
+    "cebuano": (
+        "Hello! Ako si **Aiko** — andam motabang bahin sa DOST-SEI scholarships, stipends, "
+        "requirements, o deadlines. Unsa imong gusto pangutan-on karon?",
+        "Maayong adlaw! Naa ka bay specific DOST-SEI scholarship nga gitan-aw — Undergraduate, "
+        "JLSS, o graduate program? Pangutana lang!",
+        "Hi! Si **Aiko** ni. Pangutana lang bahin sa eligibility, priority courses, application "
+        "steps, o partner universities sa DOST-SEI.",
+    ),
+    "hiligaynon": (
+        "Hello! Ako si **Aiko** — handa magbulig parte sa DOST-SEI scholarships, stipends, "
+        "requirements, ukon deadlines. Ano ang gusto mo pamangkuton subong?",
+        "Maayong adlaw! May ginatan-aw ka bala nga DOST-SEI scholarship — Undergraduate, JLSS, "
+        "ukon graduate program? Mamangkot lang!",
+        "Hi! Si **Aiko** ini. Mamangkot ka lang parte sa eligibility, priority courses, "
+        "application steps, ukon partner universities sang DOST-SEI.",
+    ),
+    "ilocano": (
+        "Hello! Siak ni **Aiko** — nakasaganaak a tumulong maipapan iti DOST-SEI scholarships, "
+        "stipends, requirements, wenno deadlines. Ania ti kayatmo a saludsoden ita?",
+        "Naimbag nga aldaw! Adda kadi partikular a DOST-SEI scholarship a kitkitaem — "
+        "Undergraduate, JLSS, wenno graduate program? Agdamagka laeng!",
+        "Hi! Siak ni **Aiko**. Agdamagka laeng maipapan iti eligibility, priority courses, "
+        "application steps, wenno partner universities ti DOST-SEI.",
+    ),
+    "other_ph": (
+        "Hello! I'm **Aiko**, ready to help with DOST-SEI scholarships, stipends, requirements, "
+        "and deadlines in your preferred Philippine language. What can I help you check today?",
+        "Hi there! Ask me anything about DOST-SEI undergraduate or graduate scholarships — "
+        "eligibility, priority courses, forms, or partner universities.",
+        "Welcome! I'm **Aiko**. Which DOST-SEI scholarship program or question would you like "
+        "to explore?",
+    ),
+}
+
+_IDENTITY_BY_LANG: dict[ResponseLanguage, tuple[str, ...]] = {
+    "en": (
+        CHITCHAT_RESPONSE,
+        "I'm **Aiko**, an AI assistant grounded strictly in official **DOST-SEI** portals and "
+        "brochures. I can help you compare scholarship programs, check eligibility and GWA rules, "
+        "review stipends and forms, or look up priority courses and partner universities.",
+        "I'm **Aiko**, your scholarship guide for **DOST-SEI** programs across undergraduate "
+        "(UGS, JLSS, BEST for IP) and graduate tracks (ASTHRDP, ERDT, CBPSME, STRAND, FGS). "
+        "Every factual answer cites official DOST-SEI sources directly.",
+    ),
     "taglish": (
         "Hello! Ako si **Aiko**, ang AI guide mo para sa official **DOST-SEI scholarship "
         "programs** (Undergraduate, JLSS, BEST for IP, ASTHRDP, ERDT, CBPSME, STRAND, at "
         "Foreign Graduate Scholarships).\n\n"
         "Tanungin mo lang ako tungkol sa eligibility, monthly stipends at benefits, documentary "
-        "requirements, application steps, deadlines, o partner universities!"
+        "requirements, application steps, deadlines, o partner universities!",
+        "Ako si **Aiko**, ang scholarship assistant mo na naka-base lang sa official **DOST-SEI** "
+        "pages at brochures. Pwede kitang tulungan mag-compare ng programs, mag-check ng GWA at "
+        "eligibility, o maghanap ng priority courses at partner universities.",
+        "Si **Aiko** ito! Tinutulungan ko ang mga estudyante sa lahat ng **DOST-SEI** "
+        "scholarships — mula Undergraduate at JLSS hanggang ASTHRDP, ERDT, CBPSME, STRAND, at "
+        "FGS — na may kasamang direct citations mula sa official sources.",
     ),
     "cebuano": (
         "Hello! Ako si **Aiko**, ang imong AI guide para sa official **DOST-SEI scholarship "
         "programs** (Undergraduate, JLSS, BEST for IP, ASTHRDP, ERDT, CBPSME, STRAND, ug Foreign "
         "Graduate Scholarships).\n\n"
         "Pangutana lang bahin sa eligibility, monthly stipends ug benefits, requirements, "
-        "application steps, deadlines, o partner universities!"
+        "application steps, deadlines, o partner universities!",
+        "Ako si **Aiko**, imong scholarship assistant nga naka-base lang sa official **DOST-SEI** "
+        "portals ug brochures. Makatabang ko sa pag-compare sa programs, pag-check sa eligibility "
+        "ug stipends, o pagpangita sa priority courses ug partner universities.",
+        "Si **Aiko** ni! Motabang ko sa tanang **DOST-SEI** scholarships — Undergraduate, JLSS, "
+        "BEST for IP, ASTHRDP, ERDT, CBPSME, STRAND, ug FGS — nga naay citations gikan sa "
+        "official sources.",
     ),
     "hiligaynon": (
         "Hello! Ako si **Aiko**, ang imo AI guide para sa official **DOST-SEI scholarship "
         "programs** (Undergraduate, JLSS, BEST for IP, ASTHRDP, ERDT, CBPSME, STRAND, kag "
         "Foreign Graduate Scholarships).\n\n"
         "Mamangkot lang parte sa eligibility, monthly stipends kag benefits, requirements, "
-        "application steps, deadlines, ukon partner universities!"
+        "application steps, deadlines, ukon partner universities!",
+        "Ako si **Aiko**, ang imo scholarship assistant nga naka-base lang sa official "
+        "**DOST-SEI** portals kag brochures. Makabulig ako sa pag-compare sang programs, "
+        "eligibility, stipends, kag partner universities.",
+        "Si **Aiko** ini! Nagabulig ako sa tanan nga **DOST-SEI** scholarships — halin sa "
+        "Undergraduate kag JLSS asta sa graduate programs — nga may citations halin sa official "
+        "sources.",
     ),
     "ilocano": (
         "Hello! Siak ni **Aiko**, ti AI guide-mo para kadagiti official **DOST-SEI scholarship "
         "programs** (Undergraduate, JLSS, BEST for IP, ASTHRDP, ERDT, CBPSME, STRAND, ken "
         "Foreign Graduate Scholarships).\n\n"
         "Agdamagka laeng maipapan iti eligibility, monthly stipends ken benefits, requirements, "
-        "application steps, deadlines, wenno partner universities!"
+        "application steps, deadlines, wenno partner universities!",
+        "Siak ni **Aiko**, ti scholarship assistant-mo a naka-base laeng kadagiti official "
+        "**DOST-SEI** portals ken brochures. Makatulongak nga ag-compare kadagiti programs, "
+        "ag-check iti eligibility ken stipends, ken agbirok kadagiti partner universities.",
+        "Siak ni **Aiko**! Tumulongak kadagiti amin a **DOST-SEI** scholarships — manipud "
+        "Undergraduate ken JLSS agingga kadagiti graduate programs — nga addaan citations "
+        "manipud official sources.",
     ),
     "other_ph": (
-        "Hello! I'm **Aiko**, your AI guide for official **DOST-SEI scholarship programs** "
-        "(Undergraduate, JLSS, BEST for IP, ASTHRDP, ERDT, CBPSME, STRAND, and Foreign Graduate "
-        "Scholarships).\n\n"
-        "Feel free to ask in your preferred Philippine language about eligibility, monthly "
-        "stipends, requirements, deadlines, or partner universities!"
+        CHITCHAT_RESPONSE,
+        "I'm **Aiko**, an AI assistant grounded strictly in official **DOST-SEI** portals and "
+        "brochures. Feel free to ask in your preferred Philippine language about eligibility, "
+        "stipends, requirements, deadlines, or partner universities!",
+        "I'm **Aiko**, your DOST-SEI scholarship guide covering Undergraduate, JLSS, BEST for IP, "
+        "ASTHRDP, ERDT, CBPSME, STRAND, and Foreign Graduate Scholarships.",
+    ),
+}
+
+_HOW_ARE_YOU_BY_LANG: dict[ResponseLanguage, tuple[str, ...]] = {
+    "en": (
+        "Doing great, thanks for asking! Ready to help whenever you have a DOST-SEI scholarship "
+        "question — what's on your mind?",
+        "All good on my end! How's your scholarship prep going? Ask away if you need to check "
+        "eligibility, deadlines, or stipends.",
+        "Running smoothly and ready to help! Which DOST-SEI program or requirement can we look "
+        "into today?",
+    ),
+    "taglish": (
+        "Ayos naman, salamat sa pagtanong! Ready akong tumulong sa kahit anong DOST-SEI "
+        "scholarship question mo — ano'ng i-check natin?",
+        "Okay na okay! Kumusta ang scholarship prep mo? Sabihin mo lang kung may gusto kang "
+        "i-verify tungkol sa requirements, stipends, o deadlines.",
+        "Mabuti naman! Nandito lang ako kung kailangan mo ng info tungkol sa DOST-SEI "
+        "undergraduate o graduate scholarships.",
+    ),
+    "cebuano": (
+        "Maayo ra kaayo, salamat sa pagpangutana! Andam ko motabang sa bisan unsang pangutana "
+        "bahin sa DOST-SEI scholarships — unsa atong i-check?",
+        "Okay ra gyud! Kumusta ang imong scholarship prep? Ingna lang ko kon naa kay gusto "
+        "i-verify bahin sa requirements, stipends, o deadlines.",
+        "Maayo ra! Naa ra ko dinhi kon kinahanglan nimo og info bahin sa DOST-SEI "
+        "undergraduate o graduate scholarships.",
+    ),
+    "hiligaynon": (
+        "Maayo man, salamat sa pagpamangkot! Handa ako magbulig sa bisan ano nga pamangkot "
+        "parte sa DOST-SEI scholarships — ano ang i-check ta?",
+        "Okay lang gid! Kamusta ang imo scholarship prep? Hambal lang kon may gusto ka "
+        "i-verify parte sa requirements, stipends, ukon deadlines.",
+        "Maayo man! Ari lang ako kon kinahanglan mo sang info parte sa DOST-SEI scholarships.",
+    ),
+    "ilocano": (
+        "Nasayaat met, agyamanak iti panagdamagmo! Nakasaganaak a tumulong maipapan iti "
+        "DOST-SEI scholarships — ania ti i-check-ta?",
+        "Okay laeng! Kumusta ti scholarship prep-mo? Ibagam laeng no adda kayatmo a maammuan "
+        "maipapan iti requirements, stipends, wenno deadlines.",
+        "Nasayaat met! Addaak laeng ditoy no kasapulam ti info maipapan iti DOST-SEI scholarships.",
+    ),
+    "other_ph": (
+        "Doing great, thanks for asking! What DOST-SEI scholarship question can I help with today?",
+        "All good and ready to help! Feel free to ask about DOST-SEI programs, stipends, or "
+        "requirements in your preferred language.",
+        "Doing well! Let me know which DOST-SEI scholarship detail you'd like to check.",
     ),
 }
 
@@ -66,28 +233,51 @@ OUT_OF_SCOPE_RESPONSE = (
     "CBPSME, STRAND, or Foreign Graduate Scholarships, I'd be glad to help!"
 )
 
-_OUT_OF_SCOPE_BY_LANG: dict[ResponseLanguage, str] = {
-    "en": OUT_OF_SCOPE_RESPONSE,
+_OUT_OF_SCOPE_BY_LANG: dict[ResponseLanguage, tuple[str, ...]] = {
+    "en": (
+        OUT_OF_SCOPE_RESPONSE,
+        "That's outside my scope — I only answer questions grounded in official **DOST-SEI** "
+        "scholarship guidelines (Undergraduate, JLSS, BEST for IP, ASTHRDP, ERDT, CBPSME, STRAND, "
+        "and FGS). Let me know if you'd like to check anything about those programs!",
+        "I can only help with official **DOST-SEI scholarship programs** in the Philippines, so "
+        "I'll have to pass on that one. Feel free to ask about DOST-SEI eligibility, stipends, "
+        "forms, deadlines, or partner universities anytime.",
+    ),
     "taglish": (
         "Si **Aiko** ito—naka-focus lang ako sa official **DOST-SEI (Department of Science and "
         "Technology — Science Education Institute)** scholarship programs sa Pilipinas, kaya hindi "
         "ako makakasagot sa ibang topics o scholarships mula sa ibang ahensya.\n\n"
         "Kung may tanong ka tungkol sa DOST-SEI Undergraduate, JLSS, BEST for IP, ASTHRDP, ERDT, "
-        "CBPSME, STRAND, o Foreign Graduate Scholarships, tutulungan kita!"
+        "CBPSME, STRAND, o Foreign Graduate Scholarships, tutulungan kita!",
+        "Labas na ito sa scope ko — puro official **DOST-SEI** scholarship guidelines lang ang "
+        "sinasagot ko. Sabihin mo lang kung may tanong ka tungkol sa UGS, JLSS, BEST for IP, "
+        "ASTHRDP, ERDT, CBPSME, STRAND, o FGS!",
+        "Pasensya na, para lang ako sa official **DOST-SEI scholarship programs** sa Pilipinas. "
+        "Kung tungkol sa eligibility, stipends, requirements, o partner universities ng DOST-SEI, "
+        "ready akong tumulong!",
     ),
     "cebuano": (
         "Si **Aiko** ni—naka-focus lang ko sa official **DOST-SEI (Department of Science and "
         "Technology — Science Education Institute)** scholarship programs sa Pilipinas, mao nga "
         "dili ko makatubag sa ubang topics o scholarships gikan sa ubang ahensya.\n\n"
         "Kung naa kay pangutana bahin sa DOST-SEI Undergraduate, JLSS, BEST for IP, ASTHRDP, "
-        "ERDT, CBPSME, STRAND, o Foreign Graduate Scholarships, tabangan tika!"
+        "ERDT, CBPSME, STRAND, o Foreign Graduate Scholarships, tabangan tika!",
+        "Gawas na kana sa akong scope — official **DOST-SEI** scholarship guidelines lang akong "
+        "gitubag. Pangutana lang kon bahin kini sa UGS, JLSS, BEST for IP, ASTHRDP, ERDT, "
+        "CBPSME, STRAND, o FGS!",
+        "Pasensya na, para lang gyud ko sa official **DOST-SEI scholarship programs**. Kon naa "
+        "kay pangutana bahin sa eligibility, stipends, o partner universities, andam ko motabang!",
     ),
     "hiligaynon": (
         "Si **Aiko** ini—naka-focus lang ako sa official **DOST-SEI (Department of Science and "
         "Technology — Science Education Institute)** scholarship programs sa Pilipinas, gani indi "
         "ako makasabat sa iban nga topics ukon scholarships halin sa iban nga ahensya.\n\n"
         "Kon may pamangkot ka parte sa DOST-SEI Undergraduate, JLSS, BEST for IP, ASTHRDP, ERDT, "
-        "CBPSME, STRAND, ukon Foreign Graduate Scholarships, buligan ta ka!"
+        "CBPSME, STRAND, ukon Foreign Graduate Scholarships, buligan ta ka!",
+        "Gwa na ini sa akon scope — official **DOST-SEI** scholarship guidelines lang ang akon "
+        "ginasabat. Mamangkot lang kon parte ini sa UGS, JLSS, ukon graduate programs sang DOST!",
+        "Pasensya gid, para lang ako sa official **DOST-SEI scholarship programs**. Kon may "
+        "pamangkot ka parte sa eligibility, stipends, ukon deadlines, handa ako magbulig!",
     ),
     "ilocano": (
         "Siak ni **Aiko**—naka-focus-ak laeng kadagiti official **DOST-SEI (Department of Science "
@@ -95,9 +285,21 @@ _OUT_OF_SCOPE_BY_LANG: dict[ResponseLanguage, str] = {
         "nga diak masungbatan dagiti sabali a topiko wenno scholarships manipud sabali nga "
         "ahensya.\n\n"
         "No adda saludsodmo maipapan iti DOST-SEI Undergraduate, JLSS, BEST for IP, ASTHRDP, "
-        "ERDT, CBPSME, STRAND, wenno Foreign Graduate Scholarships, naragsakak a tumulong!"
+        "ERDT, CBPSME, STRAND, wenno Foreign Graduate Scholarships, naragsakak a tumulong!",
+        "Ruaren dayta iti scope-ko — dagiti official **DOST-SEI** scholarship guidelines laeng "
+        "ti sungbatak. Agdamagka laeng no maipapan iti UGS, JLSS, wenno graduate programs!",
+        "Pasensya, para laeng kadagiti official **DOST-SEI scholarship programs** daytoy a guide. "
+        "No adda saludsodmo maipapan iti eligibility, stipends, wenno partner universities, "
+        "tumulongak!",
     ),
-    "other_ph": OUT_OF_SCOPE_RESPONSE,
+    "other_ph": (
+        OUT_OF_SCOPE_RESPONSE,
+        "That's outside my scope — I focus strictly on official **DOST-SEI** scholarship "
+        "programs in the Philippines. Ask me anytime about DOST-SEI eligibility, stipends, "
+        "forms, or partner universities!",
+        "I can only answer questions about official **DOST-SEI scholarship programs**. Let me "
+        "know if you want to check UGS, JLSS, BEST for IP, ASTHRDP, ERDT, CBPSME, STRAND, or FGS!",
+    ),
 }
 
 
@@ -113,72 +315,124 @@ _FAREWELL_RE = re.compile(
     re.IGNORECASE,
 )
 
-_THANKS_BY_LANG: dict[ResponseLanguage, str] = {
+_THANKS_BY_LANG: dict[ResponseLanguage, tuple[str, ...]] = {
     "en": (
         "You're very welcome! If anything else comes up about DOST-SEI scholarships, "
-        "deadlines, or requirements, just ask anytime."
+        "deadlines, or requirements, just ask anytime.",
+        "Happy to help! Feel free to drop another question whenever you need to double-check "
+        "a form, stipend, or deadline.",
+        "Anytime! Best of luck with your DOST-SEI scholarship plans — I'm here if you need more "
+        "details.",
     ),
     "taglish": (
         "Walang anuman! Kung may iba ka pang tanong tungkol sa DOST-SEI scholarships, "
-        "deadlines, o requirements, magtanong ka lang anytime."
+        "deadlines, o requirements, magtanong ka lang anytime.",
+        "Always welcome! Sabihin mo lang kung may gusto ka pang i-double-check na form, stipend, "
+        "o partner university.",
+        "You're welcome! Good luck sa DOST-SEI scholarship application mo — nandito lang ako "
+        "kung may follow-up ka pa.",
     ),
     "cebuano": (
         "Walay sapayan! Kon naa ka pay pangutana bahin sa DOST-SEI scholarships, "
-        "deadlines, o requirements, pangutana lang bisan kanus-a."
+        "deadlines, o requirements, pangutana lang bisan kanus-a.",
+        "Malipayon kong nakatabang! Ingna lang ko kon naa pa kay gusto i-double-check nga form, "
+        "stipend, o deadline.",
+        "Bisan kanus-a! Good luck sa imong DOST-SEI scholarship plans — naa ra ko dinhi kon "
+        "kinahanglan pa nimo og tabang.",
     ),
     "hiligaynon": (
         "Wala sing ano man! Kon may iban ka pa nga pamangkot parte sa DOST-SEI scholarships, "
-        "deadlines, ukon requirements, mamangkot ka lang bisan san-o."
+        "deadlines, ukon requirements, mamangkot ka lang bisan san-o.",
+        "Nalipay ako nga nakabulig! Hambal lang kon may gusto ka pa i-check nga form, stipend, "
+        "ukon deadline.",
+        "Bisan san-o! Good luck gid sa imo DOST-SEI scholarship application.",
     ),
     "ilocano": (
         "Awan aniamanna! No adda pay saludsodmo maipapan iti DOST-SEI scholarships, "
-        "deadlines, wenno requirements, agdamagka laeng uray kaano."
+        "deadlines, wenno requirements, agdamagka laeng uray kaano.",
+        "Naragsakak a nakatulong! Ibagam laeng no adda pay kayatmo nga i-check a form, stipend, "
+        "wenno deadline.",
+        "Uray kaano! Good luck iti DOST-SEI scholarship application-mo.",
     ),
     "other_ph": (
         "You're very welcome! Feel free to ask anytime if you have more questions about "
-        "DOST-SEI scholarships."
+        "DOST-SEI scholarships.",
+        "Happy to help! Come back anytime if you need to check another DOST-SEI requirement "
+        "or deadline.",
+        "Anytime! Wishing you the best on your DOST-SEI scholarship journey.",
     ),
 }
 
-_FAREWELL_BY_LANG: dict[ResponseLanguage, str] = {
+_FAREWELL_BY_LANG: dict[ResponseLanguage, tuple[str, ...]] = {
     "en": (
         "Take care, and best of luck with your DOST-SEI scholarship journey! "
-        "Come back anytime if you need help."
+        "Come back anytime if you need help.",
+        "See you around! Wishing you all the best on your DOST-SEI application.",
+        "Bye for now! Feel free to drop back in whenever you need to check a deadline or form.",
     ),
     "taglish": (
         "Ingat, at good luck sa DOST-SEI scholarship application mo! "
-        "Balik ka lang anytime kung may tanong ka pa."
+        "Balik ka lang anytime kung may tanong ka pa.",
+        "Paalam muna! Wishing you the best sa application at exam prep mo.",
+        "Take care! Nandito lang ako anytime kung kailangan mo ulit mag-check ng DOST-SEI info.",
     ),
     "cebuano": (
         "Amping, ug good luck sa imong DOST-SEI scholarship journey! "
-        "Balik lang bisan kanus-a kon naa kay pangutana."
+        "Balik lang bisan kanus-a kon naa kay pangutana.",
+        "Sige, amping kanunay! Good luck sa imong application ug exam prep.",
+        "Bye sa karon! Balik lang kon kinahanglan nimo mo-check og deadline o requirements.",
     ),
     "hiligaynon": (
         "Halong, kag good luck sa imo DOST-SEI scholarship journey! "
-        "Balik lang bisan san-o kon may pamangkot ka pa."
+        "Balik lang bisan san-o kon may pamangkot ka pa.",
+        "Sige, halong pirmi! Good luck gid sa imo application kag exam prep.",
+        "Bye anay! Balik lang kon kinahanglan mo mag-check sang deadline ukon requirements.",
     ),
     "ilocano": (
         "Agannadka, ket good luck iti DOST-SEI scholarship journey-mo! "
-        "Agsublika laeng uray kaano no kasapulam ti tulong."
+        "Agsublika laeng uray kaano no kasapulam ti tulong.",
+        "Sige, agannadka kanayon! Good luck iti application ken exam prep-mo.",
+        "Bye pay laeng! Agsublika laeng no kasapulam ti info maipapan iti DOST-SEI.",
     ),
     "other_ph": (
         "Take care, and best of luck with your DOST-SEI scholarship journey! "
-        "Come back anytime if you need help."
+        "Come back anytime if you need help.",
+        "See you around! Wishing you all the best on your DOST-SEI application.",
+        "Bye for now! Drop back in anytime you have a DOST-SEI question.",
     ),
 }
 
 
-def get_chitchat_response(language: ResponseLanguage = "en", query: str = "") -> str:
+def get_chitchat_response(
+    language: ResponseLanguage = "en",
+    query: str = "",
+    *,
+    recent_replies: Sequence[str] = (),
+) -> str:
     if query:
+        if _IDENTITY_RE.search(query):
+            pool = _IDENTITY_BY_LANG.get(language, _IDENTITY_BY_LANG["en"])
+            return pick_variant(f"identity:{language}", pool, recent_replies=recent_replies)
         if _THANKS_RE.search(query):
-            return _THANKS_BY_LANG.get(language, _THANKS_BY_LANG["en"])
+            pool = _THANKS_BY_LANG.get(language, _THANKS_BY_LANG["en"])
+            return pick_variant(f"thanks:{language}", pool, recent_replies=recent_replies)
         if _FAREWELL_RE.search(query):
-            return _FAREWELL_BY_LANG.get(language, _FAREWELL_BY_LANG["en"])
-    return _CHITCHAT_BY_LANG.get(language, CHITCHAT_RESPONSE)
+            pool = _FAREWELL_BY_LANG.get(language, _FAREWELL_BY_LANG["en"])
+            return pick_variant(f"farewell:{language}", pool, recent_replies=recent_replies)
+        if _HOW_ARE_YOU_RE.search(query):
+            pool = _HOW_ARE_YOU_BY_LANG.get(language, _HOW_ARE_YOU_BY_LANG["en"])
+            return pick_variant(f"howareyou:{language}", pool, recent_replies=recent_replies)
+    pool = _GREETINGS_BY_LANG.get(language, _GREETINGS_BY_LANG["en"])
+    return pick_variant(f"greeting:{language}", pool, recent_replies=recent_replies)
 
 
-def get_out_of_scope_response(language: ResponseLanguage = "en") -> str:
-    return _OUT_OF_SCOPE_BY_LANG.get(language, OUT_OF_SCOPE_RESPONSE)
+def get_out_of_scope_response(
+    language: ResponseLanguage = "en",
+    *,
+    recent_replies: Sequence[str] = (),
+) -> str:
+    pool = _OUT_OF_SCOPE_BY_LANG.get(language, _OUT_OF_SCOPE_BY_LANG["en"])
+    return pick_variant(f"oos:{language}", pool, recent_replies=recent_replies)
 
 
 _LANGUAGE_DIRECTIVES: dict[ResponseLanguage, str] = {

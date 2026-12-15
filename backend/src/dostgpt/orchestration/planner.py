@@ -126,8 +126,8 @@ _DOST_DOMAIN_RE = re.compile(
     r"\b(?:dost|sei|scholar\w*|iskolar|stipend|allowance|tuition|gwa|ra\s*7687|ra\s*10612|eo\s*128|"
     r"merit|ugs|jlss|asthrdp|erdt|cbpsme|strand|best\s+for\s+ip|fgs|foreign\s+graduate|"
     r"form\s+[c-j]|form\s+e[1-5]|test\s+permit|qualifying\s+exam|return\s+of\s+service|"
-    r"priority\s+course|consortium|ncgsme|ssid|e-application|regional\s+office|"
-    r"benepisyo|dokumento|kurso)\b",
+    r"priority\s+course\w*|partner\s+universit\w*|delivering\s+institution\w*|consortium|ncgsme|"
+    r"ssid|e-application|regional\s+office|benepisyo|dokumento|kurso)\b",
     re.IGNORECASE,
 )
 
@@ -217,6 +217,7 @@ Analyze the user's latest message (and conversation history if provided) and out
 1. `intent`:
    - "chitchat": greetings, thanks, farewells, asking who you are (English or any Philippine
      language such as Taglish, Cebuano/Bisaya, Hiligaynon, Ilocano, Bikol, Waray, Kapampangan).
+     NEVER classify "retry", "try again", or "ulit" as "chitchat".
    - "catalog": asking for an overview, list, or broad comparison of ALL DOST-SEI scholarship
      programs (e.g., "what scholarships does DOST offer?", "compare all scholarship programs").
    - "scholarship_qa": factual question about DOST-SEI scholarships, eligibility, stipends, forms,

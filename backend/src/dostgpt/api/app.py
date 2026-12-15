@@ -248,6 +248,7 @@ def create_app() -> FastAPI:
                     req.question,
                     history=req.history,
                     explicit_program=req.program,
+                    bypass_cache=req.bypass_cache,
                 )
         except Exception as exc:
             logger.exception("Synchronous chat failed")
@@ -313,6 +314,7 @@ def create_app() -> FastAPI:
                         req.question,
                         history=req.history,
                         explicit_program=req.program,
+                        bypass_cache=req.bypass_cache,
                     ):
                         etype = str(event.get("type", "message"))
                         if etype == "meta":

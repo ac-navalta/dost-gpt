@@ -18,6 +18,10 @@ class ChatRequest(BaseModel):
         description="Optional DOST-SEI program filter key (e.g., 'ugs', 'jlss', 'asthrdp').",
     )
     session_id: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    bypass_cache: bool = Field(
+        default=False,
+        description="When true (e.g. user clicked Regenerate), skip the single-turn FAQ cache.",
+    )
 
 
 class SourceDTO(BaseModel):

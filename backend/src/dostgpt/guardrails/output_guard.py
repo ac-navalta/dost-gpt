@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import re
+import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
 from dostgpt.retrieval.schemas import RetrievalResult
+
+_ABSTAIN_LOCK = threading.Lock()
+_ABSTAIN_IDX = 0
 
 _TRUSTED_URL_SUFFIXES: tuple[str, ...] = (
     "science-scholarships.ph",
@@ -215,22 +220,51 @@ def should_abstain(retrieval: RetrievalResult, *, threshold: float) -> bool:
     return retrieval.top_relevance_score < threshold
 
 
-def build_abstention_message(query: str, *, target_programs: list[str] | None = None) -> str:
-    """Return a clear, honest refusal when official documents do not cover the question."""
+def build_abstention_message(
+    query: str,
+    *,
+    target_programs: list[str] | None = None,
+    recent_replies: Sequence[str] = (),
+) -> str:
+    """Return a varied, honest refusal when official documents do not cover the question."""
     _ = query
     scope_hint = ""
     if target_programs:
         joined = ", ".join(p.upper() for p in target_programs)
         scope_hint = f" (filtered to: {joined})"
-    return (
-        f"I couldn't find verified information about that in the official DOST-SEI scholarship "
-        f"documents currently in my knowledge base{scope_hint}.\n\n"
-        "For official confirmation, please check the DOST-SEI portals directly at "
-        "[sei.dost.gov.ph](https://www.sei.dost.gov.ph) or "
-        "[science-scholarships.ph](https://science-scholarships.ph), or try specifying which "
-        "DOST-SEI scholarship program (e.g., Undergraduate, JLSS, ASTHRDP, ERDT, CBPSME, STRAND, "
-        "BEST for IP, or Foreign Graduate Scholarships) you are asking about."
+    variants = (
+        (
+            f"I couldn't find verified information about that in the official DOST-SEI scholarship "
+            f"documents currently in my knowledge base{scope_hint}.\n\n"
+            "For official confirmation, please check the DOST-SEI portals directly at "
+            "[sei.dost.gov.ph](https://www.sei.dost.gov.ph) or "
+            "[science-scholarships.ph](https://science-scholarships.ph), or try specifying which "
+            "DOST-SEI scholarship program (e.g., Undergraduate, JLSS, ASTHRDP, ERDT, CBPSME, "
+            "STRAND, BEST for IP, or Foreign Graduate Scholarships) you are asking about."
+        ),
+        (
+            f"I don't see a verified match for that in the current official DOST-SEI documents"
+            f"{scope_hint}, so I don't want to guess.\n\n"
+            "You can double-check directly on [sei.dost.gov.ph](https://www.sei.dost.gov.ph) or "
+            "[science-scholarships.ph](https://science-scholarships.ph), or rephrase with the "
+            "specific DOST-SEI program name (UGS, JLSS, BEST for IP, ASTHRDP, ERDT, CBPSME, "
+            "STRAND, or FGS)."
+        ),
+        (
+            f"That specific detail isn't covered in the official DOST-SEI pages and brochures I "
+            f"have indexed{scope_hint}.\n\n"
+            "Try naming the exact DOST-SEI scholarship track you're asking about, or check the "
+            "latest announcements at [sei.dost.gov.ph](https://www.sei.dost.gov.ph) and "
+            "[science-scholarships.ph](https://science-scholarships.ph)."
+        ),
     )
+    used = {r.strip() for r in recent_replies if r.strip()}
+    pool = [v for v in variants if v.strip() not in used] or list(variants)
+    global _ABSTAIN_IDX
+    with _ABSTAIN_LOCK:
+        choice = pool[_ABSTAIN_IDX % len(pool)]
+        _ABSTAIN_IDX += 1
+    return choice
 
 
 def verify_citations(answer: str, *, num_sources: int) -> CitationReport:
