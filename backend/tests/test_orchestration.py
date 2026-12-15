@@ -223,3 +223,107 @@ def test_to_genai_contents_sanitizes_history_and_strips_citations() -> None:
     assert [c.role for c in contents] == ["user", "model", "user"]
     assert contents[1].parts is not None
     assert contents[1].parts[0].text == "It is PHP 8,000/month."
+
+
+def test_catalog_and_taglish_routing() -> None:
+    cat = plan_query("Can you compare and differentiate all DOST-SEI scholarship programs?")
+    assert cat.intent == "catalog"
+    assert cat.planner_mode == "fast_path"
+
+    cat_tl = plan_query("Ano-ano ang mga DOST scholarship programs?")
+    assert cat_tl.intent == "catalog"
+
+    greet_tl = plan_query("Kamusta! Maraming salamat po!")
+    assert greet_tl.intent == "chitchat"
+    assert greet_tl.planner_mode == "fast_path"
+
+
+def test_taglish_query_routes_to_llm_planner_for_english_translation() -> None:
+    import pytest
+
+    import dostgpt.orchestration.planner as planner_mod
+
+    mp = pytest.MonkeyPatch()
+    called = False
+
+    def _fake_llm_planner(prompt: str) -> planner_mod._LLMPlanOutput:
+        nonlocal called
+        called = True
+        assert "Magkano" in prompt
+        return planner_mod._LLMPlanOutput(
+            intent="scholarship_qa",
+            standalone_query="What is the monthly stipend for DOST JLSS scholars?",
+            target_programs=["jlss"],
+        )
+
+    mp.setattr(planner_mod, "_call_llm_planner", _fake_llm_planner)
+    try:
+        plan = plan_query("Magkano ang monthly stipend ng JLSS?", use_llm=True)
+        assert called is True
+        assert plan.planner_mode == "llm_planner"
+        assert plan.target_programs == ["jlss"]
+    finally:
+        mp.undo()
+
+
+def test_extract_exact_entities_for_courses_and_universities() -> None:
+    from dostgpt.retrieval.search import extract_exact_entities
+
+    ents = extract_exact_entities(
+        "Is BS Data Science at UST or MS Computer Science at UP Diliman covered?"
+    )
+    lower = [e.lower() for e in ents]
+    assert "bs data science" in lower
+    assert "ust" in lower
+    assert "ms computer science" in lower
+    assert "up diliman" in lower
+
+
+def test_reranker_ttl_cache_avoids_duplicate_gemini_calls() -> None:
+    import uuid
+    from datetime import UTC, datetime
+
+    import pytest
+
+    import dostgpt.retrieval.reranker as reranker_mod
+    from dostgpt.retrieval.schemas import RetrievedChunk
+
+    mp = pytest.MonkeyPatch()
+    calls = 0
+
+    def _fake_call(_prompt: str) -> reranker_mod._RerankResponse:
+        nonlocal calls
+        calls += 1
+        return reranker_mod._RerankResponse(scores=[reranker_mod._ScoredItem(idx=1, score=0.92)])
+
+    reranker_mod._RERANK_CACHE.clear()
+    mp.setattr(reranker_mod, "_call_gemini_reranker", _fake_call)
+    now = datetime.now(UTC)
+    chunk = RetrievedChunk(
+        chunk_id=uuid.uuid4(),
+        document_id=uuid.uuid4(),
+        document_version_id=uuid.uuid4(),
+        chunk_index=0,
+        program="ugs",
+        program_name="UGS",
+        doc_type="page",
+        title="UGS",
+        section_path="Privileges",
+        url="https://ugs.science-scholarships.ph",
+        academic_year="2027-2028",
+        is_current=True,
+        valid_from=now,
+        last_verified_at=now,
+        content="PHP 8,000/month.",
+        contextual_text="PHP 8,000/month.",
+    )
+    try:
+        reranker = reranker_mod.GeminiListwiseReranker()
+        first = reranker.rerank("UGS monthly stipend", [chunk], top_n=1)
+        second = reranker.rerank("  ugs   monthly stipend ", [chunk], top_n=1)
+        assert calls == 1
+        assert first[0].rerank_score == 0.92
+        assert second[0].rerank_score == 0.92
+    finally:
+        mp.undo()
+        reranker_mod._RERANK_CACHE.clear()

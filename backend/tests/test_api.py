@@ -22,6 +22,14 @@ def test_health_and_programs_endpoints() -> None:
     keys = {p["key"] for p in prog_list}
     assert {"ugs", "jlss", "asthrdp", "erdt", "cbpsme", "strand", "best_ip", "fgs", "sei"} <= keys
 
+    telemetry = client.get("/api/v1/telemetry/summary")
+    assert telemetry.status_code == 200
+    t_body = telemetry.json()
+    assert t_body["status"] in ("ok", "degraded")
+    assert "prompt_version" in t_body
+    assert "corpus" in t_body
+    assert "total_requests" in t_body
+
 
 def test_chat_fast_path_and_injection_guardrail() -> None:
     greet = client.post("/api/v1/chat", json={"question": "Hello!"})
@@ -180,6 +188,7 @@ def test_sse_mid_stream_503_recovers_via_reset_and_synchronous_fallback() -> Non
             )
         )
         types_seen = [e["type"] for e in events]
+        assert "status" in types_seen
         assert "reset" in types_seen
         done = next(e for e in events if e["type"] == "done")
         assert done["model"] == "gemini-3.1-flash-lite"

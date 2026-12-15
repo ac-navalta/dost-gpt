@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -17,10 +18,59 @@ from pydantic import BaseModel, Field
 
 from dostgpt.core.gemini import generate_with_fallback
 from dostgpt.db.session import get_session
+from dostgpt.orchestration.schemas import ChatMessage
 from dostgpt.pipeline import RAGResponse, answer_question
 
 DATASET_PATH = Path(__file__).resolve().parent / "golden_dataset.json"
 REPORT_DIR = Path(__file__).resolve().parent / "reports"
+
+_OPENUI_FENCE_RE = re.compile(r"```(?:openui(?:-lang)?)[ \t]*\r?\n([\s\S]*?)```", re.IGNORECASE)
+_OPENUI_CALL_RE = re.compile(r"=\s*([A-Z][A-Za-z0-9_]*)\s*\(")
+_ALLOWED_OPENUI_COMPONENTS = frozenset(
+    {
+        "WidgetGroup",
+        "PrivilegeGrid",
+        "BenefitItem",
+        "DeadlineTimeline",
+        "TimelineStep",
+        "EligibilityChecklist",
+        "ChecklistItem",
+        "ProgramComparison",
+        "ComparisonRow",
+        "CourseDirectory",
+        "EligibilityScreener",
+        "InfoCallout",
+        "FollowUpChips",
+    }
+)
+
+
+def validate_openui_blocks(answer: str) -> list[str]:
+    """Deterministically validate any `openui` blocks emitted in a model answer.
+
+    Returns a list of error strings (empty list means valid or no OpenUI block present).
+    """
+    errors: list[str] = []
+    for block_idx, match in enumerate(_OPENUI_FENCE_RE.finditer(answer), start=1):
+        lines = [line.strip() for line in match.group(1).splitlines() if line.strip()]
+        if not lines:
+            errors.append(f"block {block_idx}: empty openui block")
+            continue
+        if not lines[0].startswith("root = WidgetGroup("):
+            errors.append(f"block {block_idx}: line 1 must start with 'root = WidgetGroup('")
+        for line_no, line in enumerate(lines, start=1):
+            call = _OPENUI_CALL_RE.search(line)
+            if call:
+                comp = call.group(1)
+                if comp not in _ALLOWED_OPENUI_COMPONENTS:
+                    errors.append(f"block {block_idx} line {line_no}: unknown component '{comp}'")
+            # Strip double-quoted string literals before checking delimiter balance
+            stripped_strings = re.sub(r'"(?:[^"\\]|\\.)*"', '""', line)
+            if stripped_strings.count("(") != stripped_strings.count(")"):
+                errors.append(f"block {block_idx} line {line_no}: unbalanced parentheses")
+            if stripped_strings.count("[") != stripped_strings.count("]"):
+                errors.append(f"block {block_idx} line {line_no}: unbalanced brackets")
+    return errors
 
 
 class _JudgeVerdict(BaseModel):
@@ -100,8 +150,11 @@ def run_generation_eval(*, limit: int | None = None, judge_llm: bool = True) -> 
     results: list[dict[str, Any]] = []
     with get_session() as session:
         for case in cases:
-            resp = answer_question(session, str(case["question"]))
+            raw_history = case.get("history") or []
+            history = [ChatMessage.model_validate(turn) for turn in raw_history]
+            resp = answer_question(session, str(case["question"]), history=history)
             expect_refusal = bool(case.get("expect_refusal", False))
+            openui_errors = validate_openui_blocks(resp.answer)
             record: dict[str, Any] = {
                 "id": case["id"],
                 "category": case["category"],
@@ -112,6 +165,8 @@ def run_generation_eval(*, limit: int | None = None, judge_llm: bool = True) -> 
                 "top_relevance_score": resp.top_relevance_score,
                 "valid_citations": resp.valid_citations,
                 "invalid_citations": resp.invalid_citations,
+                "openui_valid": len(openui_errors) == 0,
+                "openui_errors": openui_errors,
                 "total_ms": resp.total_ms,
             }
 
@@ -154,6 +209,9 @@ def run_generation_eval(*, limit: int | None = None, judge_llm: bool = True) -> 
         ),
         "citation_integrity_rate": round(
             sum(1 for r in qa_cases if r["citation_integrity"]) / max(len(qa_cases), 1), 4
+        ),
+        "openui_valid_rate": round(
+            sum(1 for r in results if r.get("openui_valid", True)) / max(len(results), 1), 4
         ),
         "avg_faithfulness": round(sum(r["faithfulness"] for r in judged) / max(len(judged), 1), 2),
         "avg_accuracy": round(sum(r["accuracy"] for r in judged) / max(len(judged), 1), 2),
