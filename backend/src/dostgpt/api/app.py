@@ -25,6 +25,7 @@ from dostgpt.api.schemas import (
     HealthResponse,
     ProgramInfo,
     SourceDTO,
+    TelemetrySummaryResponse,
 )
 from dostgpt.core.config import get_settings
 from dostgpt.core.logging import configure_logging
@@ -177,6 +178,34 @@ def create_app() -> FastAPI:
         with get_session() as db:
             stats = TraceRepository(db).corpus_status()
         return CorpusStatusResponse.model_validate(stats)
+
+    @app.get("/api/v1/telemetry/summary", response_model=TelemetrySummaryResponse)
+    def telemetry_summary() -> TelemetrySummaryResponse:
+        try:
+            with get_session() as db:
+                summary = TraceRepository(db).telemetry_summary()
+            return TelemetrySummaryResponse.model_validate(
+                {
+                    "status": "ok",
+                    "model": settings.gemini_chat_model,
+                    "prompt_version": PROMPT_VERSION,
+                    **summary,
+                }
+            )
+        except Exception as exc:
+            logger.warning("Telemetry summary query failed: %s", exc)
+            return TelemetrySummaryResponse(
+                status="degraded",
+                model=settings.gemini_chat_model,
+                prompt_version=PROMPT_VERSION,
+                corpus=CorpusStatusResponse(
+                    active_documents=0,
+                    total_versions=0,
+                    active_chunks=0,
+                    last_ingestion_at=None,
+                    last_ingestion_status=None,
+                ),
+            )
 
     @app.post("/api/v1/chat", response_model=ChatResponse)
     def chat(req: ChatRequest, request: Request) -> ChatResponse:

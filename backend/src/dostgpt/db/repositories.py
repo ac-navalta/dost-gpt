@@ -260,3 +260,48 @@ class TraceRepository:
             ),
             "last_ingestion_status": latest_run.status if latest_run else None,
         }
+
+    def telemetry_summary(self) -> dict[str, object]:
+        """Return aggregate PII-free LLMOps telemetry + corpus freshness stats."""
+        total = int(self.session.scalar(select(func.count(ChatTrace.id))) or 0)
+        abstained = int(
+            self.session.scalar(
+                select(func.count(ChatTrace.id)).where(ChatTrace.abstained.is_(True))
+            )
+            or 0
+        )
+        avg_total_ms = float(self.session.scalar(select(func.avg(ChatTrace.total_ms))) or 0.0)
+        avg_retrieval_ms = float(
+            self.session.scalar(select(func.avg(ChatTrace.retrieval_ms))) or 0.0
+        )
+        thumbs_up = int(
+            self.session.scalar(
+                select(func.count(ChatTrace.id)).where(ChatTrace.user_feedback == 1)
+            )
+            or 0
+        )
+        thumbs_down = int(
+            self.session.scalar(
+                select(func.count(ChatTrace.id)).where(ChatTrace.user_feedback == -1)
+            )
+            or 0
+        )
+
+        intent_rows = self.session.execute(
+            select(ChatTrace.intent, func.count(ChatTrace.id)).group_by(ChatTrace.intent)
+        ).all()
+        model_rows = self.session.execute(
+            select(ChatTrace.model, func.count(ChatTrace.id)).group_by(ChatTrace.model)
+        ).all()
+
+        return {
+            "total_requests": total,
+            "abstention_rate": round(abstained / total, 4) if total > 0 else 0.0,
+            "avg_latency_ms": round(avg_total_ms, 1),
+            "avg_retrieval_ms": round(avg_retrieval_ms, 1),
+            "thumbs_up": thumbs_up,
+            "thumbs_down": thumbs_down,
+            "intent_counts": {str(intent): int(cnt) for intent, cnt in intent_rows},
+            "model_counts": {str(model): int(cnt) for model, cnt in model_rows},
+            "corpus": self.corpus_status(),
+        }

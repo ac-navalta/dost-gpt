@@ -86,3 +86,18 @@ class CorpusStatusResponse(BaseModel):
     active_chunks: int
     last_ingestion_at: str | None
     last_ingestion_status: str | None
+
+
+class TelemetrySummaryResponse(BaseModel):
+    status: Literal["ok", "degraded"]
+    model: str
+    prompt_version: str
+    total_requests: int = 0
+    abstention_rate: float = 0.0
+    avg_latency_ms: float = 0.0
+    avg_retrieval_ms: float = 0.0
+    thumbs_up: int = 0
+    thumbs_down: int = 0
+    intent_counts: dict[str, int] = Field(default_factory=dict)
+    model_counts: dict[str, int] = Field(default_factory=dict)
+    corpus: CorpusStatusResponse
