@@ -10,13 +10,10 @@ interface CitationClusterProps {
 
 /**
  * Compact stacked citation element that collapses consecutive inline citations
- * (e.g. `[1][2][3]` or `[1] [2] [3] [4]`) into a single fixed-width stacked pill
- * so inline prose and OpenUI cards never stretch wide.
- *
- * - 1 citation: crisp circular badge (`1`)
- * - 2+ citations: single compact stacked pill (`1 +2`) with subtle layered card
- *   depth; clicking opens Sources to the cluster, while hovering exposes a sleek
- *   mini picker to jump directly to any individual source in the stack.
+ * (e.g. `[1][2][3]` or `[1] [2] [3] [4]`) into a distinct primary source circle
+ * (`1`) paired with a tightly tucked secondary count pill (`+2`), preventing
+ * wide horizontal citation chains while keeping the count clearly distinct from
+ * the primary source number.
  */
 export function CitationCluster({
   indices,
@@ -39,7 +36,7 @@ export function CitationCluster({
           e.stopPropagation();
           onSelect?.(num, unique);
         }}
-        className={`ml-1 inline-flex h-[18px] min-w-[18px] -translate-y-[1px] items-center justify-center rounded-full bg-blue-600/[0.09] px-1.5 font-mono text-[10px] font-semibold text-blue-700 transition-all duration-150 hover:bg-blue-600 hover:text-white active:scale-95 align-baseline ${className}`}
+        className={`ml-1 inline-flex h-[18px] min-w-[18px] -translate-y-[1px] items-center justify-center rounded-full bg-blue-600/[0.1] px-1.5 font-mono text-[10px] font-semibold text-blue-700 transition-all duration-150 hover:bg-blue-600 hover:text-white active:scale-95 align-baseline ${className}`}
         title={`Inspect official source [${num}]`}
       >
         {num}
@@ -49,14 +46,10 @@ export function CitationCluster({
 
   const lead = unique[0];
   const extraCount = unique.length - 1;
-  const stackShadow =
-    unique.length === 2
-      ? "2px 0 0 -0.5px #fbfbfd, 3.5px 0 0 -0.5px rgba(37, 99, 235, 0.24)"
-      : "2px 0 0 -0.5px #fbfbfd, 3.5px 0 0 -0.5px rgba(37, 99, 235, 0.26), 5.5px 0 0 -1px #fbfbfd, 7px 0 0 -1px rgba(37, 99, 235, 0.14)";
 
   return (
     <span
-      className={`relative ml-1 mr-[5px] inline-flex items-center align-baseline ${className}`}
+      className={`relative ml-1 inline-flex items-center align-baseline ${className}`}
       onMouseEnter={() => setOpen(true)}
       onMouseLeave={() => setOpen(false)}
       onFocus={() => setOpen(true)}
@@ -72,13 +65,16 @@ export function CitationCluster({
           e.stopPropagation();
           onSelect?.(lead, unique);
         }}
-        style={{ boxShadow: stackShadow }}
-        className="inline-flex h-[18px] -translate-y-[1px] items-center gap-0.5 rounded-full bg-blue-600/[0.09] px-1.5 font-mono text-[10px] font-semibold text-blue-700 transition-all duration-150 hover:bg-blue-600 hover:text-white active:scale-95"
+        className="group/cite inline-flex -translate-y-[1px] items-center transition-transform duration-150 active:scale-95"
         title={`Sources ${unique.join(", ")} — click to inspect`}
         aria-label={`Inspect ${unique.length} cited sources: ${unique.join(", ")}`}
       >
-        <span>{lead}</span>
-        <span className="text-[9px] font-medium opacity-75">
+        {/* Primary source circle */}
+        <span className="relative z-10 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-blue-100 px-1 font-mono text-[10px] font-semibold text-blue-700 ring-[1.5px] ring-[#FBFBFD] transition-colors duration-150 group-hover/cite:bg-blue-600 group-hover/cite:text-white">
+          {lead}
+        </span>
+        {/* Tucked stacked overflow pill */}
+        <span className="-ml-1.5 inline-flex h-[18px] items-center justify-center rounded-full bg-slate-100 pl-2 pr-1.5 font-mono text-[9.5px] font-semibold text-slate-500 ring-[1.5px] ring-[#FBFBFD] transition-colors duration-150 group-hover/cite:bg-blue-100 group-hover/cite:text-blue-700">
           +{extraCount}
         </span>
       </button>
