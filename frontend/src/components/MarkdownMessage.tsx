@@ -6,49 +6,237 @@ import remarkGfm from "remark-gfm";
 
 interface MarkdownMessageProps {
   content: string;
+  isStreaming?: boolean;
   onCitationClick?: (index: number) => void;
 }
 
+const LINE_BREAK_SENTINEL = "\u2028";
+
+function latexToPlain(expr: string): string {
+  let out = expr;
+  for (let i = 0; i < 4; i++) {
+    const next = out.replace(
+      /\\(?:text|mathrm|textbf|mathbf|textit|mathit|operatorname|rm)\{([^{}]*)\}/g,
+      "$1",
+    );
+    if (next === out) break;
+    out = next;
+  }
+  out = out
+    .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "$1/$2")
+    .replace(/\\times\b/g, "×")
+    .replace(/\\cdot\b/g, "·")
+    .replace(/\\div\b/g, "÷")
+    .replace(/\\pm\b/g, "±")
+    .replace(/\\geq\b|\\ge\b/g, "≥")
+    .replace(/\\leq\b|\\le\b/g, "≤")
+    .replace(/\\neq\b|\\ne\b/g, "≠")
+    .replace(/\\approx\b/g, "≈")
+    .replace(/\\rightarrow\b|\\to\b/g, "→")
+    .replace(/\\leftarrow\b/g, "←")
+    .replace(/\\leftrightarrow\b/g, "↔")
+    .replace(/\\%/g, "%")
+    .replace(/\\\$/g, "$")
+    .replace(/\\&/g, "&")
+    .replace(/\\_/g, "_")
+    .replace(/\\#/g, "#")
+    .replace(/\\(?:qquad|quad|,|;|:|!)/g, " ")
+    .replace(/[{}]/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+%/g, "%");
+  return out.trim();
+}
+
+function normalizeDisplaySegment(segment: string): string {
+  let out = segment
+    .replace(/\$\$([\s\S]+?)\$\$/g, (_, expr: string) => latexToPlain(expr))
+    .replace(/\\\[([\s\S]+?)\\\]/g, (_, expr: string) => latexToPlain(expr))
+    .replace(/\\\((.+?)\\\)/g, (_, expr: string) => latexToPlain(expr))
+    .replace(
+      /(?<!\\)\$(?!\s)([^\n$]+?)(?<!\s)\$/g,
+      (full: string, inner: string) => {
+        if (!/\\|[=<>^_×≤≥±÷]|%(?:\s*$)/.test(inner)) return full;
+        return latexToPlain(inner);
+      },
+    )
+    .replace(/<(?:b|strong)>([\s\S]*?)<\/(?:b|strong)>/gi, "**$1**")
+    .replace(/<(?:i|em)>([\s\S]*?)<\/(?:i|em)>/gi, "*$1*")
+    .replace(/<(?:sup|sub)>([\s\S]*?)<\/(?:sup|sub)>/gi, "$1")
+    .replace(/<\/?(?:mark|span|p|div)(?:\s+[^>]*)?>/gi, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/[ \t]*<br\s*\/?>[ \t]*/gi, LINE_BREAK_SENTINEL);
+  return out;
+}
+
 /**
- * Render structured Markdown (tables, headings, lists) and upgrade inline
- * numeric citations like `[1]` into clickable interactive badges.
+ * Normalizes accidental LaTeX math and raw HTML tags (such as `<br>`) outside
+ * fenced code blocks so streamed and settled responses always render cleanly.
+ */
+function normalizeDisplayMarkdown(content: string): string {
+  if (!content) return "";
+  const segments = content.split(/(```[\s\S]*?```)/g);
+  for (let i = 0; i < segments.length; i += 2) {
+    segments[i] = normalizeDisplaySegment(segments[i]);
+  }
+  return segments.join("");
+}
+
+/**
+ * Renders inline `<br>` sentinels safely as JSX `<br />` elements and, while
+ * streaming, splits plain string children into stable word-indexed spans so
+ * each newly revealed word fades & un-blurs smoothly into place.
+ */
+function animateStreamNode(
+  children: React.ReactNode,
+  isStreaming: boolean,
+): React.ReactNode {
+  return React.Children.map(children, (child, childIdx) => {
+    if (typeof child !== "string") return child;
+
+    const lines = child.split(LINE_BREAK_SENTINEL);
+    if (!isStreaming) {
+      if (lines.length === 1) return child;
+      return lines.map((line, lineIdx) => (
+        <React.Fragment key={`${childIdx}-l-${lineIdx}`}>
+          {lineIdx > 0 && <br />}
+          {line}
+        </React.Fragment>
+      ));
+    }
+
+    return lines.map((line, lineIdx) => {
+      const parts = line.match(/\S+\s*|\s+/g);
+      return (
+        <React.Fragment key={`${childIdx}-l-${lineIdx}`}>
+          {lineIdx > 0 && <br />}
+          {parts
+            ? parts.map((part, idx) => (
+                <span key={`${childIdx}-${lineIdx}-${idx}`} className="stream-token">
+                  {part}
+                </span>
+              ))
+            : line}
+        </React.Fragment>
+      );
+    });
+  });
+}
+
+/**
+ * Clean editorial Markdown renderer with:
+ * - Fluid per-word blur-fade reveal while streaming
+ * - Soft block emergence for newly formed paragraphs, lists, headings, and tables
+ * - Clickable minimal inline citations `[1]`
+ * - Safe rendering of inline line breaks and plain-text normalization for LaTeX/HTML
+ * - Subtle breathing fluid cursor orb at the active tip of the stream
  */
 export function MarkdownMessage({
   content,
+  isStreaming = false,
   onCitationClick,
 }: MarkdownMessageProps) {
-  const withCitationLinks = content.replace(
+  const normalized = normalizeDisplayMarkdown(content);
+  const withCitationLinks = normalized.replace(
     /\[(\d+)\](?!\()/g,
     "[[$1]](cite:$1)",
   );
 
+  const blockAnim = isStreaming ? "stream-block" : "";
+
   return (
-    <div className="space-y-2.5 text-sm leading-relaxed text-slate-800">
+    <div className="space-y-3 text-[15px] leading-[1.72] text-slate-800 selection:bg-blue-100 selection:text-blue-950">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         urlTransform={(url) => url}
         components={{
+          h1: ({ children }) => (
+            <h1
+              className={`mt-5 mb-2 text-lg font-semibold tracking-tight text-slate-950 ${blockAnim}`}
+            >
+              {animateStreamNode(children, isStreaming)}
+            </h1>
+          ),
           h2: ({ children }) => (
-            <h2 className="mt-4 mb-1.5 text-base font-bold text-slate-900">
-              {children}
+            <h2
+              className={`mt-5 mb-1.5 text-[16px] font-semibold tracking-tight text-slate-950 ${blockAnim}`}
+            >
+              {animateStreamNode(children, isStreaming)}
             </h2>
           ),
           h3: ({ children }) => (
-            <h3 className="mt-3.5 mb-1 text-sm font-bold text-slate-900">
-              {children}
+            <h3
+              className={`mt-4 mb-1 text-[15px] font-semibold tracking-tight text-slate-900 ${blockAnim}`}
+            >
+              {animateStreamNode(children, isStreaming)}
             </h3>
           ),
-          p: ({ children }) => <p className="leading-relaxed">{children}</p>,
+          p: ({ children }) => (
+            <p className={`leading-[1.72] ${blockAnim}`}>
+              {animateStreamNode(children, isStreaming)}
+            </p>
+          ),
           ul: ({ children }) => (
-            <ul className="list-disc space-y-1 pl-5">{children}</ul>
+            <ul className={`list-disc space-y-1.5 pl-5 marker:text-slate-300 ${blockAnim}`}>
+              {children}
+            </ul>
           ),
           ol: ({ children }) => (
-            <ol className="list-decimal space-y-1 pl-5">{children}</ol>
+            <ol className={`list-decimal space-y-1.5 pl-5 marker:text-slate-400 ${blockAnim}`}>
+              {children}
+            </ol>
           ),
-          li: ({ children }) => <li className="leading-relaxed">{children}</li>,
+          li: ({ children }) => (
+            <li className={`leading-[1.7] pl-0.5 ${blockAnim}`}>
+              {animateStreamNode(children, isStreaming)}
+            </li>
+          ),
           strong: ({ children }) => (
-            <strong className="font-semibold text-slate-950">{children}</strong>
+            <strong className="font-semibold text-slate-950">
+              {animateStreamNode(children, isStreaming)}
+            </strong>
           ),
+          em: ({ children }) => (
+            <em className="italic text-slate-700">
+              {animateStreamNode(children, isStreaming)}
+            </em>
+          ),
+          blockquote: ({ children }) => (
+            <blockquote
+              className={`border-l-2 border-slate-200 pl-4 italic text-slate-600 ${blockAnim}`}
+            >
+              {children}
+            </blockquote>
+          ),
+          code: ({ className, children, ...props }) => {
+            const isBlock = Boolean(className);
+            if (isBlock) {
+              return (
+                <code
+                  className={`block overflow-x-auto rounded-xl bg-slate-900/[0.035] p-3.5 font-mono text-[13px] leading-relaxed text-slate-800 ${className ?? ""}`}
+                  {...props}
+                >
+                  {children}
+                </code>
+              );
+            }
+            return (
+              <code
+                className="rounded-md bg-slate-900/[0.05] px-1.5 py-0.5 font-mono text-[13px] text-slate-800"
+                {...props}
+              >
+                {children}
+              </code>
+            );
+          },
+          pre: ({ children }) => (
+            <pre className={`my-2 overflow-x-auto ${blockAnim}`}>{children}</pre>
+          ),
+          hr: () => <hr className="my-5 border-slate-200/70" />,
           a: ({ href, children }) => {
             if (href && href.startsWith("cite:")) {
               const num = Number(href.slice(5));
@@ -56,10 +244,10 @@ export function MarkdownMessage({
                 <button
                   type="button"
                   onClick={() => onCitationClick?.(num)}
-                  className="mx-0.5 inline-flex items-center rounded bg-blue-100 px-1.5 py-0.5 text-[11px] font-semibold text-blue-800 hover:bg-blue-200 transition-colors align-baseline"
+                  className="mx-0.5 inline-flex h-[18px] min-w-[18px] -translate-y-[1px] items-center justify-center rounded-full bg-blue-600/[0.08] px-1.5 font-mono text-[10.5px] font-medium text-blue-700 transition-all duration-200 hover:bg-blue-600 hover:text-white hover:scale-105 active:scale-95 align-baseline"
                   title={`Inspect official source [${num}]`}
                 >
-                  {children}
+                  {num}
                 </button>
               );
             }
@@ -68,36 +256,47 @@ export function MarkdownMessage({
                 href={href}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-blue-700 underline hover:text-blue-900"
+                className="text-blue-600 underline decoration-blue-600/30 underline-offset-2 transition-colors hover:text-blue-800 hover:decoration-blue-600"
               >
                 {children}
               </a>
             );
           },
           table: ({ children }) => (
-            <div className="my-3 overflow-x-auto rounded-lg border border-slate-200">
-              <table className="min-w-full border-collapse text-left text-xs sm:text-sm">
+            <div
+              className={`my-3.5 overflow-x-auto rounded-2xl border border-slate-200/80 bg-white/80 ${blockAnim}`}
+            >
+              <table className="min-w-full border-collapse text-left text-[13.5px]">
                 {children}
               </table>
             </div>
           ),
           thead: ({ children }) => (
-            <thead className="bg-slate-100 text-slate-900">{children}</thead>
+            <thead className="bg-slate-50/90 text-slate-700">{children}</thead>
           ),
           th: ({ children }) => (
-            <th className="border-b border-slate-200 px-3 py-2 font-semibold">
-              {children}
+            <th className="border-b border-slate-200/80 px-3.5 py-2.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
+              {animateStreamNode(children, isStreaming)}
             </th>
           ),
           td: ({ children }) => (
-            <td className="border-b border-slate-100 px-3 py-2 align-top">
-              {children}
+            <td className="border-b border-slate-100/80 px-3.5 py-2.5 align-top text-slate-700">
+              {animateStreamNode(children, isStreaming)}
             </td>
           ),
         }}
       >
         {withCitationLinks}
       </ReactMarkdown>
+
+      {isStreaming && (
+        <span
+          aria-hidden="true"
+          className="inline-flex items-center align-middle pl-0.5"
+        >
+          <span className="stream-orb" />
+        </span>
+      )}
     </div>
   );
 }
