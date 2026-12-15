@@ -101,7 +101,79 @@ _OUT_OF_SCOPE_BY_LANG: dict[ResponseLanguage, str] = {
 }
 
 
-def get_chitchat_response(language: ResponseLanguage = "en") -> str:
+_THANKS_RE = re.compile(
+    r"\b(?:thanks?(?:\s+you)?|thank\s+you(?:\s+so\s+much)?|ty|tysm|"
+    r"(?:maraming\s+)?salamat|daghang\s+salamat|madamo\s+(?:gid\s+)?nga\s+salamat|"
+    r"agyamanak(?:\s+unay)?|dios\s+mabalos|dakal\s+a\s+salamat)\b",
+    re.IGNORECASE,
+)
+
+_FAREWELL_RE = re.compile(
+    r"\b(?:bye+|goodbye|paalam|see\s+you|take\s+care)\b",
+    re.IGNORECASE,
+)
+
+_THANKS_BY_LANG: dict[ResponseLanguage, str] = {
+    "en": (
+        "You're very welcome! If anything else comes up about DOST-SEI scholarships, "
+        "deadlines, or requirements, just ask anytime."
+    ),
+    "taglish": (
+        "Walang anuman! Kung may iba ka pang tanong tungkol sa DOST-SEI scholarships, "
+        "deadlines, o requirements, magtanong ka lang anytime."
+    ),
+    "cebuano": (
+        "Walay sapayan! Kon naa ka pay pangutana bahin sa DOST-SEI scholarships, "
+        "deadlines, o requirements, pangutana lang bisan kanus-a."
+    ),
+    "hiligaynon": (
+        "Wala sing ano man! Kon may iban ka pa nga pamangkot parte sa DOST-SEI scholarships, "
+        "deadlines, ukon requirements, mamangkot ka lang bisan san-o."
+    ),
+    "ilocano": (
+        "Awan aniamanna! No adda pay saludsodmo maipapan iti DOST-SEI scholarships, "
+        "deadlines, wenno requirements, agdamagka laeng uray kaano."
+    ),
+    "other_ph": (
+        "You're very welcome! Feel free to ask anytime if you have more questions about "
+        "DOST-SEI scholarships."
+    ),
+}
+
+_FAREWELL_BY_LANG: dict[ResponseLanguage, str] = {
+    "en": (
+        "Take care, and best of luck with your DOST-SEI scholarship journey! "
+        "Come back anytime if you need help."
+    ),
+    "taglish": (
+        "Ingat, at good luck sa DOST-SEI scholarship application mo! "
+        "Balik ka lang anytime kung may tanong ka pa."
+    ),
+    "cebuano": (
+        "Amping, ug good luck sa imong DOST-SEI scholarship journey! "
+        "Balik lang bisan kanus-a kon naa kay pangutana."
+    ),
+    "hiligaynon": (
+        "Halong, kag good luck sa imo DOST-SEI scholarship journey! "
+        "Balik lang bisan san-o kon may pamangkot ka pa."
+    ),
+    "ilocano": (
+        "Agannadka, ket good luck iti DOST-SEI scholarship journey-mo! "
+        "Agsublika laeng uray kaano no kasapulam ti tulong."
+    ),
+    "other_ph": (
+        "Take care, and best of luck with your DOST-SEI scholarship journey! "
+        "Come back anytime if you need help."
+    ),
+}
+
+
+def get_chitchat_response(language: ResponseLanguage = "en", query: str = "") -> str:
+    if query:
+        if _THANKS_RE.search(query):
+            return _THANKS_BY_LANG.get(language, _THANKS_BY_LANG["en"])
+        if _FAREWELL_RE.search(query):
+            return _FAREWELL_BY_LANG.get(language, _FAREWELL_BY_LANG["en"])
     return _CHITCHAT_BY_LANG.get(language, CHITCHAT_RESPONSE)
 
 

@@ -3,13 +3,14 @@
 import React from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { CitationCluster } from "@/components/CitationCluster";
 import { OpenUIBlock } from "@/components/OpenUIBlock";
 import { splitHybridContent } from "@/lib/openui/parser";
 
 interface MarkdownMessageProps {
   content: string;
   isStreaming?: boolean;
-  onCitationClick?: (index: number) => void;
+  onCitationClick?: (index: number, cluster?: number[]) => void;
   onPromptSelect?: (prompt: string) => void;
 }
 
@@ -233,16 +234,13 @@ export function MarkdownMessage({
     hr: () => <hr className="my-5 border-slate-200/70" />,
     a: ({ href, children }) => {
       if (href && href.startsWith("cite:")) {
-        const num = Number(href.slice(5));
+        const nums = href
+          .slice(5)
+          .split(",")
+          .map(Number)
+          .filter((n) => Number.isInteger(n) && n > 0);
         return (
-          <button
-            type="button"
-            onClick={() => onCitationClick?.(num)}
-            className="ml-1 inline-flex h-[18px] min-w-[18px] -translate-y-[1px] items-center justify-center rounded-full bg-blue-600/[0.08] px-1.5 font-mono text-[10.5px] font-medium text-blue-700 transition-all duration-200 hover:bg-blue-600 hover:text-white hover:scale-105 active:scale-95 align-baseline"
-            title={`Inspect official source [${num}]`}
-          >
-            {num}
-          </button>
+          <CitationCluster indices={nums} onSelect={onCitationClick} />
         );
       }
       return (
@@ -297,8 +295,19 @@ export function MarkdownMessage({
 
         const normalized = normalizeDisplayMarkdown(seg.content);
         const withCitationLinks = normalized.replace(
-          /[ \t]*\[(\d+)\](?!\()/g,
-          "[[$1]](cite:$1)",
+          /[ \t]*(?:\[\d+(?:\s*,\s*\d+)*\](?!\()(?:[ \t]*,?[ \t]*\[\d+(?:\s*,\s*\d+)*\](?!\())*)/g,
+          (match) => {
+            const nums = Array.from(
+              new Set(
+                (match.match(/\d+/g) ?? [])
+                  .map(Number)
+                  .filter((n) => Number.isInteger(n) && n > 0),
+              ),
+            );
+            if (nums.length === 0) return match;
+            const key = nums.join(",");
+            return `[[${key}]](cite:${key})`;
+          },
         );
 
         return (

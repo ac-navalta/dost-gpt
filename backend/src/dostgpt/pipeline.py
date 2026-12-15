@@ -323,7 +323,7 @@ def answer_question(
     if plan.intent == "chitchat":
         return RAGResponse(
             trace_id=trace_id,
-            answer=get_chitchat_response(response_language),
+            answer=get_chitchat_response(response_language, guard.sanitized_query),
             intent="chitchat",
             abstained=False,
             blocked_reason=None,
@@ -505,7 +505,7 @@ def stream_question(
 
     if plan.intent in ("chitchat", "out_of_scope"):
         msg = (
-            get_chitchat_response(response_language)
+            get_chitchat_response(response_language, guard.sanitized_query)
             if plan.intent == "chitchat"
             else get_out_of_scope_response(response_language)
         )

@@ -290,3 +290,20 @@ def test_security_hardening_unicode_smuggling_pii_and_url_allowlist() -> None:
     assert "STRICT GROUNDING" not in report.cleaned_answer
     assert "https://ugs.science-scholarships.ph/FormC.pdf" in report.cleaned_answer
     assert "evil.example.com" not in report.cleaned_answer
+
+
+def test_chitchat_response_distinguishes_thanks_farewells_and_greetings() -> None:
+    from dostgpt.generation.prompts import get_chitchat_response
+
+    thanks_en = get_chitchat_response("en", "Thank you!")
+    assert "welcome" in thanks_en.lower()
+    assert "Hello! I'm **Aiko**" not in thanks_en
+
+    thanks_tl = get_chitchat_response("taglish", "Maraming salamat po!")
+    assert "walang anuman" in thanks_tl.lower()
+
+    bye_en = get_chitchat_response("en", "Bye!")
+    assert "good luck" in bye_en.lower() or "best of luck" in bye_en.lower()
+
+    hi_en = get_chitchat_response("en", "Hello!")
+    assert "Aiko" in hi_en

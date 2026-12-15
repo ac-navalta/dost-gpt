@@ -15,6 +15,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { z } from "zod/v4";
+import { CitationCluster } from "@/components/CitationCluster";
 
 const TRUSTED_LINK_SUFFIXES = [
   "science-scholarships.ph",
@@ -39,7 +40,7 @@ function sanitizeOfficialUrl(raw?: string): string | null {
 }
 
 export interface OpenUIInteractionHandlers {
-  onCitationClick?: (index: number) => void;
+  onCitationClick?: (index: number, cluster?: number[]) => void;
   onPromptSelect?: (prompt: string) => void;
 }
 
@@ -57,28 +58,12 @@ function CitationBadges({ citations }: { citations?: number[] }) {
   const { onCitationClick } = useContext(OpenUIInteractionContext);
   if (!citations || citations.length === 0) return null;
 
-  const unique = Array.from(
-    new Set(citations.filter((n) => Number.isInteger(n) && n > 0)),
-  );
-  if (unique.length === 0) return null;
-
   return (
-    <span className="inline-flex flex-wrap items-center gap-1 align-baseline">
-      {unique.map((num) => (
-        <button
-          key={num}
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onCitationClick?.(num);
-          }}
-          className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-blue-600/[0.08] px-1.5 font-mono text-[10.5px] font-medium text-blue-700 transition-all duration-150 hover:bg-blue-600 hover:text-white hover:scale-105 active:scale-95"
-          title={`Inspect official source [${num}]`}
-        >
-          {num}
-        </button>
-      ))}
-    </span>
+    <CitationCluster
+      indices={citations}
+      onSelect={onCitationClick}
+      className="ml-0"
+    />
   );
 }
 

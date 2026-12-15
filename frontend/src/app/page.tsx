@@ -68,6 +68,7 @@ export default function HomePage() {
   const [highlightedSource, setHighlightedSource] = useState<number | null>(
     null,
   );
+  const [highlightedCluster, setHighlightedCluster] = useState<number[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   const sessionIdRef = useRef<string>(createSessionId());
@@ -191,6 +192,7 @@ export default function HomePage() {
     setDrawerSources([]);
     setDrawerValidCitations([]);
     setHighlightedSource(null);
+    setHighlightedCluster([]);
   }
 
   function handleStop() {
@@ -269,6 +271,7 @@ export default function HomePage() {
               setDrawerSources(event.sources);
               setDrawerValidCitations([]);
               setHighlightedSource(null);
+              setHighlightedCluster([]);
             }
           } else if (event.type === "token") {
             setMessages((prev) =>
@@ -360,11 +363,19 @@ export default function HomePage() {
   function openSourcesForMessage(
     msg: UIMessage,
     citeIdx: number | null = null,
+    cluster?: number[],
   ) {
     if (!msg.sources || msg.sources.length === 0) return;
     setDrawerSources(msg.sources);
     setDrawerValidCitations(msg.validCitations ?? []);
     setHighlightedSource(citeIdx);
+    setHighlightedCluster(
+      cluster && cluster.length > 0
+        ? cluster
+        : citeIdx !== null
+          ? [citeIdx]
+          : [],
+    );
     setDrawerOpen(true);
   }
 
@@ -580,12 +591,13 @@ export default function HomePage() {
                   damping: 34,
                   mass: 0.9,
                 }}
-                className="fixed inset-y-0 right-0 z-40 w-full max-w-[400px]"
+                className="fixed inset-y-0 right-0 z-40 w-full max-w-[440px]"
               >
                 <SourceDrawer
                   sources={drawerSources}
                   validCitations={drawerValidCitations}
                   highlightedIndex={highlightedSource}
+                  highlightedIndices={highlightedCluster}
                   onClose={() => setDrawerOpen(false)}
                 />
               </motion.div>
