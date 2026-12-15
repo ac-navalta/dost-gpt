@@ -258,6 +258,7 @@ def answer_question(
     history: Sequence[ChatMessage] = (),
     explicit_program: str | None = None,
     use_llm_planner: bool = True,
+    bypass_cache: bool = False,
     embed_query_fn: QueryEmbedFn = default_query_embedder,
 ) -> RAGResponse:
     """Run the full defense-in-depth RAG pipeline synchronously."""
@@ -288,7 +289,7 @@ def answer_question(
         not clean_history and use_llm_planner and embed_query_fn is default_query_embedder
     )
     cache_key = _faq_cache_key(guard.sanitized_query, explicit_program)
-    if cache_eligible:
+    if cache_eligible and not bypass_cache:
         cached = _FAQ_CACHE.get(cache_key)
         if cached is not None:
             return RAGResponse(
@@ -421,6 +422,7 @@ def stream_question(
     history: Sequence[ChatMessage] = (),
     explicit_program: str | None = None,
     use_llm_planner: bool = True,
+    bypass_cache: bool = False,
     embed_query_fn: QueryEmbedFn = default_query_embedder,
 ) -> Iterator[dict[str, Any]]:
     """Yield structured SSE event dicts: 'meta', 'token', and 'done'."""
@@ -462,7 +464,7 @@ def stream_question(
         not clean_history and use_llm_planner and embed_query_fn is default_query_embedder
     )
     cache_key = _faq_cache_key(guard.sanitized_query, explicit_program)
-    if cache_eligible:
+    if cache_eligible and not bypass_cache:
         cached = _FAQ_CACHE.get(cache_key)
         if cached is not None:
             yield {

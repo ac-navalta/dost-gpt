@@ -355,3 +355,7 @@ def test_regional_chitchat_and_catalog_fast_paths() -> None:
     ceb_cat = plan_query("Unsa ang mga DOST scholarship programs?")
     assert ceb_cat.intent == "catalog"
     assert ceb_cat.response_language == "cebuano"
+
+    uni = plan_query("Partner universities", use_llm=False)
+    assert uni.intent == "scholarship_qa"
+    assert uni.planner_mode == "fast_path"
