@@ -191,6 +191,37 @@ def test_comparison_retrieval_invokes_stage2_reranker_once_and_balances_programs
     import dostgpt.pipeline as pipeline_mod
     from dostgpt.orchestration.planner import plan_query
 
+    # Seed isolated UGS & JLSS fixtures inside the rollback savepoint (safe on empty CI Postgres)
+    repo = CorpusRepository(db_session)
+    for prog, label, body in (
+        ("ugs", "DOST Undergraduate", "DOST Undergraduate monthly stipend is PHP 8,000."),
+        ("jlss", "DOST JLSS", "DOST JLSS monthly stipend is PHP 8,000 for 3rd year scholars."),
+    ):
+        doc = repo.upsert_document(
+            url=f"https://{prog}.science-scholarships.ph/test/{uuid.uuid4()}",
+            program=prog,
+            program_name=label,
+            doc_type="page",
+            title=f"{label} Stipend",
+        )
+        repo.publish_new_version(
+            document_id=doc.id,
+            content_hash=uuid.uuid4().hex * 2,
+            raw_markdown=body,
+            academic_year="2026-2027",
+            chunks=[
+                ChunkInput(
+                    chunk_index=0,
+                    section_path="Privileges",
+                    content=body,
+                    contextual_text=f"{label} Privileges: {body}",
+                    chunk_hash=uuid.uuid4().hex * 2,
+                    token_count=12,
+                    embedding=_unit_vec(0),
+                )
+            ],
+        )
+
     rerank_calls = 0
 
     class _CountingReranker:
