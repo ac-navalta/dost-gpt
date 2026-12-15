@@ -135,7 +135,7 @@ function AssistantStreamMessage({
         <AnimatePresence mode="wait" initial={false}>
           {!hasText && message.isStreaming ? (
             <motion.div key="thinking">
-              <AsciiThinking />
+              <AsciiThinking label={message.statusLabel} />
             </motion.div>
           ) : message.isError ? (
             <motion.p

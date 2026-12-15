@@ -7,6 +7,7 @@ import { AsciiLogo } from "@/components/AsciiLogo";
 import { ChatComposer } from "@/components/ChatComposer";
 import { ChatMessage } from "@/components/ChatMessage";
 import { SourceDrawer } from "@/components/SourceDrawer";
+import { StatusPopover } from "@/components/StatusPopover";
 import { fetchHealth, sendFeedback, streamChat } from "@/lib/api";
 import type { ChatMessageDTO, SourceDTO, UIMessage } from "@/lib/types";
 
@@ -225,7 +226,13 @@ export default function HomePage() {
         sessionId: sessionIdRef.current,
         signal: controller.signal,
         onEvent: (event) => {
-          if (event.type === "meta") {
+          if (event.type === "status") {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId ? { ...m, statusLabel: event.label } : m,
+              ),
+            );
+          } else if (event.type === "meta") {
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantId
@@ -350,6 +357,9 @@ export default function HomePage() {
   return (
     <LayoutGroup>
       <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#FBFBFD] text-slate-900">
+        {/* Whisper-quiet floating status panel button (top-right) */}
+        <StatusPopover />
+
         {/* Whisper-quiet floating reset button — only appears once a thread exists */}
         <AnimatePresence>
           {hasStarted && (

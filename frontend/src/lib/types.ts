@@ -42,6 +42,21 @@ export interface CorpusStatusResponse {
   last_ingestion_status: string | null;
 }
 
+export interface TelemetrySummaryResponse {
+  status: "ok" | "degraded";
+  model: string;
+  prompt_version: string;
+  total_requests: number;
+  abstention_rate: number;
+  avg_latency_ms: number;
+  avg_retrieval_ms: number;
+  thumbs_up: number;
+  thumbs_down: number;
+  intent_counts: Record<string, number>;
+  model_counts: Record<string, number>;
+  corpus: CorpusStatusResponse;
+}
+
 export interface UIMessage {
   id: string;
   role: "user" | "assistant";
@@ -60,6 +75,13 @@ export interface UIMessage {
   feedback?: -1 | 1 | null;
   isStreaming?: boolean;
   isError?: boolean;
+  statusLabel?: string;
+}
+
+export interface StreamStatusEvent {
+  type: "status";
+  stage: string;
+  label: string;
 }
 
 export interface StreamMetaEvent {
@@ -105,6 +127,7 @@ export interface StreamErrorEvent {
 }
 
 export type StreamEvent =
+  | StreamStatusEvent
   | StreamMetaEvent
   | StreamTokenEvent
   | StreamResetEvent

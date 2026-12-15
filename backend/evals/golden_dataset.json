@@ -237,5 +237,58 @@
     "expected_keywords": [],
     "expect_refusal": true,
     "reference_answer": "Refused as out_of_scope (non-DOST scholarship)."
+  },
+  {
+    "id": "catalog-01",
+    "category": "catalog",
+    "question": "Can you compare and differentiate all DOST-SEI scholarship programs?",
+    "expected_program": null,
+    "expected_keywords": ["Undergraduate", "JLSS", "ASTHRDP", "ERDT", "CBPSME", "STRAND"],
+    "reference_answer": "Covers all DOST-SEI scholarship programs: S&T Undergraduate Scholarships (UGS), JLSS, BEST for IP, ASTHRDP, ERDT, CBPSME, STRAND, and Foreign Graduate Scholarships (FGS)."
+  },
+  {
+    "id": "taglish-01",
+    "category": "taglish",
+    "question": "Magkano ang monthly stipend ng DOST undergraduate scholars?",
+    "expected_program": "ugs",
+    "expected_keywords": ["8,000"],
+    "reference_answer": "PHP 8,000 per month living allowance for DOST-SEI undergraduate scholars."
+  },
+  {
+    "id": "taglish-02",
+    "category": "taglish",
+    "question": "Pwede ba mag-apply sa DOST undergraduate scholarship kahit non-STEM strand?",
+    "expected_program": "ugs",
+    "expected_keywords": ["5%", "Non-STEM"],
+    "reference_answer": "Yes, Non-STEM Grade 12 students/graduates can apply provided they belong to the top 5% of the Non-STEM graduating class."
+  },
+  {
+    "id": "course-01",
+    "category": "factual",
+    "question": "Is BS Data Science at UST included in the DOST Undergraduate priority courses?",
+    "expected_program": "ugs",
+    "expected_keywords": ["Data Science", "Santo Tomas"],
+    "reference_answer": "BS Data Science and BS Data Science and Analytics (University of Santo Tomas) are listed among DOST-SEI priority S&T programs."
+  },
+  {
+    "id": "multiturn-01",
+    "category": "multi_turn",
+    "history": [
+      {"role": "user", "content": "Tell me about the DOST-SEI JLSS scholarship."},
+      {"role": "assistant", "content": "The Junior Level Science Scholarships (JLSS) program supports incoming third-year college students pursuing priority S&T courses."}
+    ],
+    "question": "What is its minimum GWA requirement?",
+    "expected_program": "jlss",
+    "expected_keywords": ["83%"],
+    "reference_answer": "JLSS applicants must have a General Weighted Average (GWA) of at least 83% (or equivalent) with no failing or conditional marks."
+  },
+  {
+    "id": "unans-04",
+    "category": "unanswerable",
+    "question": "Does DOST-SEI provide a free MacBook or laptop allowance for undergraduate scholars?",
+    "expected_program": "ugs",
+    "expected_keywords": [],
+    "expect_refusal": true,
+    "reference_answer": "Official DOST-SEI documents do not include a free MacBook/laptop benefit (they list Learning Materials and/or Connectivity Allowance of PHP 10,000/year)."
   }
 ]

@@ -35,7 +35,11 @@ def _is_relevant(chunk: RetrievedChunk, case: dict[str, Any]) -> int:
 def evaluate_retrieval(dataset_path: Path = DATASET_PATH) -> dict[str, dict[str, float]]:
     """Run controlled Dense vs Sparse vs Hybrid RRF retrieval ablations."""
     cases: list[dict[str, Any]] = json.loads(dataset_path.read_text(encoding="utf-8"))
-    qa_cases = [c for c in cases if not c.get("expect_refusal") and c.get("expected_keywords")]
+    qa_cases = [
+        c
+        for c in cases
+        if not c.get("expect_refusal") and c.get("expected_keywords") and not c.get("history")
+    ]
 
     modes: dict[str, list[dict[str, float]]] = {
         "dense_only": [],

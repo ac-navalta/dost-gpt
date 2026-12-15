@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-IntentType = Literal["chitchat", "scholarship_qa", "comparison", "out_of_scope"]
+IntentType = Literal["chitchat", "scholarship_qa", "comparison", "catalog", "out_of_scope"]
 
 
 class ChatMessage(BaseModel):

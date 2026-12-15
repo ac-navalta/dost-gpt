@@ -7,7 +7,6 @@ import re
 import time
 from collections.abc import Callable
 from functools import lru_cache
-from typing import Any
 
 from sqlalchemy import ColumnElement, Select, func, or_, select
 from sqlalchemy.orm import Session
@@ -25,6 +24,28 @@ QueryEmbedFn = Callable[[str], list[float]]
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 _CODE_PHRASE_RE = re.compile(
     r"\b(?:form\s+[a-z0-9]+|ra\s+\d+|eo\s+\d+|sy\s+\d{4}|ay\s+\d{4})\b", re.IGNORECASE
+)
+_DEGREE_OR_UNI_RE = re.compile(
+    r"(?:\b(?:bs|bsed|bse|ms|phd|ph\.d\.|bachelor\s+(?:of|in)|master\s+(?:of|in)|doctor\s+of)\s+"
+    r"[a-z][a-z\s&-]{2,42}?(?=\s+(?:at|in|under|for|covered|eligible|included|offered|a|an|is|are|or)\b|[?!.,]|$)|"
+    r"\b(?:up\s+diliman|up\s+los\s+ba[nñ]os|up\s+manila|up\s+visayas|up\s+open\s+university|"
+    r"ateneo\s+de\s+manila|de\s+la\s+salle|map[uú]a|msu-?iit|msu-?marawi|msu-?naawan|"
+    r"nueva\s+vizcaya\s+state|university\s+of\s+santo\s+tomas|university\s+of\s+san\s+carlos|"
+    r"central\s+luzon\s+state|visayas\s+state|batangas\s+state|central\s+mindanao|"
+    r"saint\s+louis\s+university|philippine\s+normal\s+university|dlsu|admu|ust|nvsu|clsu|"
+    r"upd|uplb|upm|upv|upou|pnu|usc|vsu|cmu|slu|usep|ustp|batstateu)\b)",
+    re.IGNORECASE,
+)
+
+CATALOG_PROGRAMS: tuple[str, ...] = (
+    "ugs",
+    "jlss",
+    "best_ip",
+    "asthrdp",
+    "erdt",
+    "cbpsme",
+    "strand",
+    "fgs",
 )
 _STOPWORDS = frozenset(
     {
@@ -128,7 +149,7 @@ def build_relaxed_tsquery(query: str) -> str:
     return " | ".join(clauses)
 
 
-def _apply_filters(stmt: Select[Any], filters: RetrievalFilter) -> Select[Any]:
+def _apply_filters[*Ts](stmt: Select[*Ts], filters: RetrievalFilter) -> Select[*Ts]:
     """Push down SCD Type 2 temporal, program, and doc_type filters into SQL."""
     conditions: list[ColumnElement[bool]] = []
 
@@ -245,6 +266,85 @@ def search_sparse(
     ]
 
 
+def extract_exact_entities(query: str) -> list[str]:
+    """Extract priority degree names or partner university mentions for exact SQL matching."""
+    found: list[str] = []
+    seen: set[str] = set()
+    for match in _DEGREE_OR_UNI_RE.finditer(query):
+        phrase = " ".join(match.group(0).strip().split())
+        key = phrase.lower()
+        if len(phrase) >= 3 and key not in seen:
+            seen.add(key)
+            found.append(phrase)
+    return found[:4]
+
+
+def search_exact_entities(
+    session: Session,
+    query: str,
+    *,
+    k: int = 8,
+    filters: RetrievalFilter | None = None,
+) -> list[RetrievedChunk]:
+    """Exact substring search for degree names and partner universities in long lists."""
+    entities = extract_exact_entities(query)
+    if not entities:
+        return []
+
+    ilike_clauses = [Chunk.contextual_text.ilike(f"%{ent}%") for ent in entities]
+    stmt = (
+        select(Chunk, DocumentVersion, Document)
+        .join(DocumentVersion, Chunk.document_version_id == DocumentVersion.id)
+        .join(Document, DocumentVersion.document_id == Document.id)
+        .where(or_(*ilike_clauses))
+    )
+    stmt = _apply_filters(stmt, filters or RetrievalFilter())
+    stmt = stmt.order_by(Document.program.asc(), Chunk.chunk_index.asc()).limit(k)
+
+    rows = session.execute(stmt).all()
+    return [_row_to_chunk(chunk, version, doc, sparse_score=0.95) for chunk, version, doc in rows]
+
+
+def retrieve_program_catalog(
+    session: Session,
+    *,
+    programs: tuple[str, ...] = CATALOG_PROGRAMS,
+) -> RetrievalResult:
+    """Fetch one canonical overview chunk per DOST-SEI program for complete catalog comparisons."""
+    t0 = time.perf_counter()
+    stmt = (
+        select(Chunk, DocumentVersion, Document)
+        .join(DocumentVersion, Chunk.document_version_id == DocumentVersion.id)
+        .join(Document, DocumentVersion.document_id == Document.id)
+        .where(
+            DocumentVersion.is_current.is_(True),
+            Document.program.in_(list(programs)),
+            Document.doc_type == "page",
+        )
+        .distinct(Document.program)
+        .order_by(Document.program.asc(), Chunk.chunk_index.asc())
+    )
+    rows = session.execute(stmt).all()
+    by_program = {
+        doc.program: _row_to_chunk(chunk, version, doc, dense_score=0.95).with_scores(
+            rrf_score=0.05,
+            rerank_score=0.95,
+        )
+        for chunk, version, doc in rows
+    }
+    ordered = [by_program[p] for p in programs if p in by_program]
+    elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+    return RetrievalResult(
+        chunks=ordered,
+        dense_count=len(ordered),
+        sparse_count=0,
+        fused_count=len(ordered),
+        reranker_used="catalog_overview",
+        top_relevance_score=0.95 if ordered else 0.0,
+        latency_ms=elapsed_ms,
+    )
+
+
 def hybrid_retrieve(
     session: Session,
     query: str,
@@ -276,6 +376,10 @@ def hybrid_retrieve(
         logger.warning("Dense search failed (%s); degrading gracefully to sparse-only FTS", exc)
 
     sparse_hits = search_sparse(session, query, k=sparse_k, filters=active_filter)
+    exact_hits = search_exact_entities(session, query, k=8, filters=active_filter)
+    if exact_hits:
+        seen_sparse = {c.chunk_id for c in exact_hits}
+        sparse_hits = exact_hits + [c for c in sparse_hits if c.chunk_id not in seen_sparse]
 
     fused = reciprocal_rank_fusion(
         dense_hits,
