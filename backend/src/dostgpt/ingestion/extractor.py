@@ -4,19 +4,20 @@ from __future__ import annotations
 
 import logging
 import re
+from typing import TYPE_CHECKING
 from urllib.parse import urljoin, urlparse
 
-import pymupdf
-import pymupdf4llm
-from bs4 import BeautifulSoup, Tag
 from google.genai import types
-from markdownify import markdownify as html_to_md
 
 from dostgpt.core.gemini import generate_with_fallback
-from dostgpt.ingestion.crawler import CrawledAsset
 from dostgpt.ingestion.hashing import extract_academic_year, normalize_markdown
 from dostgpt.ingestion.schemas import ExtractedDocument
 from dostgpt.ingestion.sites import PROGRAM_NAMES, classify_pdf
+
+if TYPE_CHECKING:
+    from bs4 import Tag
+
+    from dostgpt.ingestion.crawler import CrawledAsset
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +142,9 @@ def _clean_markdown(raw_md: str, title: str) -> str:
 
 def extract_html(html: str, *, title: str, base_url: str = "") -> str:
     """Strip DOM boilerplate, resolve relative links, and convert HTML to clean Markdown."""
+    from bs4 import BeautifulSoup, Tag
+    from markdownify import markdownify as html_to_md
+
     soup = BeautifulSoup(html, "html.parser")
     root = soup.find(id="main-content") or soup.find("main") or soup.body or soup
     if isinstance(root, Tag):
@@ -217,6 +221,9 @@ def _transcribe_scanned_pdf(pdf_bytes: bytes, *, title: str = "") -> str:
 
 def extract_pdf(pdf_bytes: bytes, *, title: str) -> str:
     """Extract PDF bytes to clean Markdown via PyMuPDF4LLM with layout-aware Gemini vision."""
+    import pymupdf
+    import pymupdf4llm
+
     doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     try:
         has_landscape_page = any(
