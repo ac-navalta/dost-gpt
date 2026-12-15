@@ -88,14 +88,14 @@ export const BenefitItem = defineComponent({
       .describe("Optional short condition or frequency note"),
   }),
   component: ({ props }) => (
-    <div className="group flex flex-col justify-between gap-1.5 rounded-xl border border-slate-200/75 bg-white/95 p-3.5 transition-all duration-200 hover:border-blue-200/90 hover:shadow-[0_6px_20px_-12px_rgba(37,99,235,0.22)]">
+    <div className="group flex flex-col justify-between gap-1.5 rounded-xl border border-neutral-200/80 bg-white/95 p-3.5 transition-all duration-200 hover:border-dost-200 hover:shadow-[0_6px_20px_-12px_rgba(0,172,235,0.28)]">
       <div className="flex items-start justify-between gap-2">
-        <span className="text-[12.5px] font-medium leading-snug text-slate-600">
+        <span className="text-[12.5px] font-medium leading-snug text-neutral-600">
           {props.label}
         </span>
         <CitationBadges citations={props.citations} />
       </div>
-      <div className="text-[16px] font-semibold tracking-tight text-slate-950">
+      <div className="text-[16px] font-semibold tracking-tight text-black">
         {props.amount}
       </div>
       {props.note && (
@@ -121,10 +121,10 @@ export const TimelineStep = defineComponent({
     <li className="relative pb-4 pl-6 last:pb-0">
       <span
         aria-hidden="true"
-        className="absolute left-[4.5px] top-[7px] h-2 w-2 rounded-full bg-blue-600 ring-4 ring-blue-600/10"
+        className="absolute left-[4.5px] top-[7px] h-2 w-2 rounded-full bg-dost-500 ring-4 ring-dost-500/15"
       />
       <div className="flex flex-wrap items-center gap-2">
-        <span className="inline-flex items-center gap-1 rounded-full bg-blue-600/[0.07] px-2.5 py-0.5 font-mono text-[11.5px] font-medium text-blue-700">
+        <span className="inline-flex items-center gap-1 rounded-full bg-dost-50 px-2.5 py-0.5 font-mono text-[11.5px] font-medium text-dost-700">
           <Calendar className="h-3 w-3" />
           {props.date}
         </span>
@@ -185,15 +185,15 @@ export const ChecklistItem = defineComponent({
         }}
         className={`flex cursor-pointer items-start gap-3 rounded-xl border px-3.5 py-2.5 transition-all duration-150 select-none ${
           isChecked
-            ? "border-emerald-200/90 bg-emerald-50/40"
-            : "border-slate-200/70 bg-white/90 hover:border-slate-300/90"
+            ? "border-dost-200 bg-dost-50/45"
+            : "border-neutral-200/80 bg-white/95 hover:border-neutral-300"
         }`}
       >
         <span
           className={`mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border transition-colors ${
             isChecked
-              ? "border-emerald-600 bg-emerald-600 text-white"
-              : "border-slate-300 bg-white text-transparent"
+              ? "border-dost-600 bg-dost-500 text-white"
+              : "border-neutral-300 bg-white text-transparent"
           }`}
         >
           <Check className="h-3 w-3 stroke-[2.75]" />
@@ -219,7 +219,7 @@ export const ChecklistItem = defineComponent({
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
-                className="inline-flex items-center gap-0.5 rounded-full bg-blue-50 px-2 py-0.5 text-[10.5px] font-medium text-blue-700 hover:bg-blue-100"
+                className="inline-flex items-center gap-0.5 rounded-full bg-dost-50 px-2 py-0.5 text-[10.5px] font-medium text-dost-700 hover:bg-dost-100"
               >
                 <span>Form</span>
                 <ExternalLink className="h-2.5 w-2.5" />
@@ -334,7 +334,7 @@ export const DeadlineTimeline = defineComponent({
           {props.title}
         </h4>
         {props.cycle && (
-          <span className="rounded-full border border-blue-200/80 bg-blue-50/70 px-2.5 py-0.5 font-mono text-[11px] font-medium text-blue-700">
+          <span className="rounded-full border border-sei-200 bg-sei-50 px-2.5 py-0.5 font-mono text-[11px] font-medium text-sei-700">
             {props.cycle}
           </span>
         )}
@@ -396,9 +396,9 @@ export const EligibilityChecklist = defineComponent({
           </div>
 
           {total > 0 && (
-            <div className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-200/75">
+            <div className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-neutral-200/80">
               <div
-                className="h-full rounded-full bg-emerald-500 transition-all duration-300 ease-out"
+                className="h-full rounded-full bg-gradient-to-r from-dost-500 to-sei-500 transition-all duration-300 ease-out"
                 style={{ width: `${pct}%` }}
               />
             </div>
@@ -491,7 +491,7 @@ export const ProgramComparison = defineComponent({
                   disabled={isStreaming}
                   placeholder="Filter rows..."
                   aria-label="Filter comparison rows"
-                  className="w-40 rounded-full border border-slate-200 bg-white py-1 pl-7 pr-3 text-[12px] text-slate-700 placeholder:text-slate-400 focus:border-blue-400 focus:outline-none sm:w-48"
+                  className="w-40 rounded-full border border-neutral-200 bg-white py-1 pl-7 pr-3 text-[12px] text-neutral-700 placeholder:text-neutral-400 focus:border-dost-500 focus:outline-none sm:w-48"
                 />
               </div>
             )}
@@ -554,18 +554,18 @@ export const InfoCallout = defineComponent({
     const tone = props.tone ?? "info";
     const styles =
       tone === "warning"
-        ? "border-amber-200/90 bg-amber-50/70 text-amber-950"
+        ? "border-sei-200 bg-sei-50/85 text-neutral-900"
         : tone === "tip"
-          ? "border-emerald-200/90 bg-emerald-50/60 text-emerald-950"
-          : "border-blue-200/80 bg-blue-50/60 text-slate-900";
+          ? "border-dost-200 bg-dost-50/60 text-neutral-900"
+          : "border-neutral-200/90 bg-neutral-50/80 text-neutral-900";
     const Icon =
       tone === "warning" ? AlertTriangle : tone === "tip" ? Sparkles : Info;
     const iconColor =
       tone === "warning"
-        ? "text-amber-600"
+        ? "text-sei-600"
         : tone === "tip"
-          ? "text-emerald-600"
-          : "text-blue-600";
+          ? "text-dost-600"
+          : "text-dost-600";
 
     return (
       <div className={`flex items-start gap-3 rounded-2xl border p-3.5 ${styles}`}>
@@ -607,7 +607,7 @@ export const FollowUpChips = defineComponent({
             type="button"
             disabled={isStreaming}
             onClick={() => onPromptSelect?.(prompt)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-white px-3 py-1.5 text-left text-[12.5px] font-medium text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all duration-150 hover:border-blue-300 hover:bg-blue-50/50 hover:text-blue-800 active:scale-[0.98] disabled:cursor-default disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200/90 bg-white px-3 py-1.5 text-left text-[12.5px] font-medium text-neutral-700 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all duration-150 hover:border-dost-500/60 hover:bg-dost-50/60 hover:text-dost-800 active:scale-[0.98] disabled:cursor-default disabled:opacity-50"
           >
             <span>{prompt}</span>
             <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
@@ -668,7 +668,7 @@ export const CourseDirectory = defineComponent({
             disabled={isStreaming}
             placeholder="Filter courses or universities..."
             aria-label="Filter courses or universities"
-            className="w-full rounded-xl border border-slate-200/90 bg-white py-2 pl-8 pr-3 text-[13px] text-slate-800 placeholder:text-slate-400 focus:border-blue-400 focus:outline-none"
+            className="w-full rounded-xl border border-neutral-200/90 bg-white py-2 pl-8 pr-3 text-[13px] text-neutral-800 placeholder:text-neutral-400 focus:border-dost-500 focus:outline-none"
           />
         </div>
 
@@ -796,8 +796,8 @@ export const EligibilityScreener = defineComponent({
         <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
           <div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <Compass className="h-4 w-4 text-blue-600" />
-              <h4 className="text-[14.5px] font-semibold tracking-tight text-slate-950">
+              <Compass className="h-4 w-4 text-sei-600" />
+              <h4 className="text-[14.5px] font-semibold tracking-tight text-black">
                 {props.title}
               </h4>
               <CitationBadges citations={props.citations} />
@@ -822,8 +822,8 @@ export const EligibilityScreener = defineComponent({
                   onClick={() => setLevel(opt.id)}
                   className={`rounded-full px-3 py-1 text-[12px] font-medium transition-colors ${
                     level === opt.id
-                      ? "bg-blue-600 text-white shadow-xs"
-                      : "border border-slate-200/90 bg-white text-slate-700 hover:border-blue-300"
+                      ? "bg-black text-white shadow-sm"
+                      : "border border-neutral-200/90 bg-white text-neutral-700 hover:border-dost-400 hover:text-dost-800"
                   }`}
                 >
                   {opt.label}
@@ -839,7 +839,7 @@ export const EligibilityScreener = defineComponent({
                 checked={filipino}
                 disabled={isStreaming}
                 onChange={(e) => setFilipino(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                className="h-3.5 w-3.5 rounded border-neutral-300 accent-[#00ACEB] focus:ring-dost-500"
               />
               <span>Filipino citizen</span>
             </label>
@@ -850,7 +850,7 @@ export const EligibilityScreener = defineComponent({
                   checked={isIp}
                   disabled={isStreaming}
                   onChange={(e) => setIsIp(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  className="h-3.5 w-3.5 rounded border-neutral-300 accent-[#00ACEB] focus:ring-dost-500"
                 />
                 <span>NCIP-recognized Indigenous Peoples (IP)</span>
               </label>
@@ -862,7 +862,7 @@ export const EligibilityScreener = defineComponent({
               Matching DOST-SEI Programs ({matches.length})
             </div>
             {matches.length === 0 ? (
-              <p className="rounded-xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-2.5 text-[12.5px] text-amber-900">
+              <p className="rounded-xl border border-sei-200 bg-sei-50/80 px-3.5 py-2.5 text-[12.5px] text-neutral-900">
                 All DOST-SEI scholarships require Filipino citizenship (natural-born for undergraduate programs).
               </p>
             ) : (
@@ -879,7 +879,7 @@ export const EligibilityScreener = defineComponent({
                     type="button"
                     disabled={isStreaming}
                     onClick={() => onPromptSelect?.(m.prompt)}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-blue-200 bg-blue-50/70 px-2.5 py-1 text-[11.5px] font-medium text-blue-700 transition-colors hover:bg-blue-600 hover:text-white"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-dost-200 bg-dost-50 px-2.5 py-1 text-[11.5px] font-medium text-dost-700 transition-colors hover:bg-dost-500 hover:text-white"
                   >
                     <span>Explore</span>
                     <ArrowUpRight className="h-3 w-3" />

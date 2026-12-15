@@ -173,7 +173,7 @@ const sourceMarkdownComponents: React.ComponentProps<
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="text-blue-600 underline decoration-blue-600/30 underline-offset-2 hover:text-blue-800"
+      className="text-dost-700 underline decoration-dost-500/40 underline-offset-2 hover:text-dost-900"
     >
       {children}
     </a>
@@ -272,25 +272,25 @@ export function SourceDrawer({
               key={`${src.chunk_id}-${src.index}`}
               className={`rounded-2xl border p-4 transition-all duration-200 ${
                 isHighlighted
-                  ? "border-blue-500/50 bg-blue-50/35 ring-2 ring-blue-500/15"
+                  ? "border-dost-500/50 bg-dost-50/45 ring-2 ring-dost-500/15"
                   : isCited
-                    ? "border-slate-200/90 bg-white"
-                    : "border-slate-100 bg-slate-50/60"
+                    ? "border-neutral-200/90 bg-white"
+                    : "border-neutral-100 bg-neutral-50/60"
               }`}
             >
               <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600/10 px-1.5 font-mono text-[10.5px] font-semibold text-blue-700">
+                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-dost-500/12 px-1.5 font-mono text-[10.5px] font-semibold text-dost-700">
                   {src.index}
                 </span>
-                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10.5px] font-medium text-slate-600">
+                <span className="rounded-full bg-neutral-100 px-2.5 py-0.5 text-[10.5px] font-medium text-neutral-700">
                   {formatProgramBadge(src.program)}
                 </span>
                 {src.academic_year && (
                   <span
                     className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
                       src.is_current
-                        ? "bg-emerald-50 text-emerald-700"
-                        : "bg-amber-50 text-amber-700"
+                        ? "bg-dost-50 text-dost-700"
+                        : "bg-sei-100 text-sei-700"
                     }`}
                   >
                     {src.academic_year}
@@ -324,7 +324,7 @@ export function SourceDrawer({
                   href={src.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-medium text-blue-600 transition-colors hover:text-blue-800"
+                  className="inline-flex items-center gap-1 font-medium text-dost-700 transition-colors hover:text-dost-900"
                 >
                   Open
                   <ExternalLink className="h-3 w-3" />

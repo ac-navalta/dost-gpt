@@ -128,10 +128,10 @@ export function StatusPopover() {
             ) : (
               <div className="space-y-3 text-[12px]">
                 <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
-                  <span className="rounded-full bg-blue-50 px-2 py-0.5 text-blue-700">
+                  <span className="rounded-full bg-dost-50 px-2 py-0.5 text-dost-700 ring-1 ring-dost-200/70">
                     {data.model}
                   </span>
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">
+                  <span className="rounded-full bg-sei-50 px-2 py-0.5 text-sei-700 ring-1 ring-sei-200/70">
                     prompt {data.prompt_version}
                   </span>
                 </div>

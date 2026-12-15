@@ -106,7 +106,7 @@ function UserBlobMessage({
         animate={{ opacity: 1, scale: 1 }}
         className="flex justify-end"
       >
-        <div className="w-full max-w-[90%] sm:max-w-[82%] rounded-2xl border border-blue-200/90 bg-white p-3 shadow-[0_12px_30px_-14px_rgba(37,99,235,0.28)]">
+        <div className="w-full max-w-[90%] sm:max-w-[82%] rounded-2xl border border-dost-200 bg-white p-3 shadow-[0_12px_30px_-14px_rgba(0,172,235,0.28)]">
           <textarea
             ref={editAreaRef}
             value={draft}
@@ -141,7 +141,7 @@ function UserBlobMessage({
               type="button"
               disabled={!draft.trim() || isBusyGlobal}
               onClick={submitEdit}
-              className="rounded-full bg-blue-600 px-3.5 py-1 text-[12px] font-medium text-white shadow-sm transition-all hover:bg-blue-700 active:scale-95 disabled:opacity-45"
+              className="rounded-full bg-dost-600 px-3.5 py-1 text-[12px] font-medium text-white shadow-sm transition-all hover:bg-dost-700 active:scale-95 disabled:opacity-45"
             >
               Save &amp; Send
             </button>
@@ -237,7 +237,7 @@ function UserBlobMessage({
           times: [0, 0.48, 0.78, 1],
           ease: [0.22, 1, 0.36, 1],
         }}
-        className="relative max-w-[82%] sm:max-w-[76%] overflow-hidden bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] px-4 py-2.5 sm:px-[18px] sm:py-3 text-white shadow-[0_10px_28px_-10px_rgba(37,99,235,0.48),inset_0_1px_0_rgba(255,255,255,0.22)]"
+        className="relative max-w-[82%] sm:max-w-[76%] overflow-hidden bg-gradient-to-br from-[#009CD6] to-[#0077A8] px-4 py-2.5 sm:px-[18px] sm:py-3 text-white shadow-[0_10px_28px_-10px_rgba(0,156,214,0.48),inset_0_1px_0_rgba(255,255,255,0.24)]"
       >
         {/* Soft one-shot liquid specular sheen as the blob lands */}
         <motion.span
@@ -352,7 +352,7 @@ function AssistantStreamMessage({
                 type="button"
                 disabled={isBusyGlobal}
                 onClick={() => onRetry(message.id)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-white px-3 py-1.5 text-[12.5px] font-medium text-slate-700 shadow-sm transition-all hover:border-blue-300 hover:bg-blue-50/50 hover:text-blue-700 active:scale-95 disabled:opacity-45"
+                className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200/90 bg-white px-3 py-1.5 text-[12.5px] font-medium text-neutral-700 shadow-sm transition-all hover:border-dost-400 hover:bg-dost-50/70 hover:text-dost-700 active:scale-95 disabled:opacity-45"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span>Try again</span>
@@ -372,7 +372,7 @@ function AssistantStreamMessage({
                 type="button"
                 disabled={isBusyGlobal}
                 onClick={() => onRetry(message.id)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-white px-2.5 py-1 text-[12px] font-medium text-slate-600 transition-all hover:border-blue-300 hover:text-blue-700 active:scale-95 disabled:opacity-45"
+                className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200/90 bg-white px-2.5 py-1 text-[12px] font-medium text-neutral-600 transition-all hover:border-dost-400 hover:text-dost-700 active:scale-95 disabled:opacity-45"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span>Try again</span>

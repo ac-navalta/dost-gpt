@@ -36,7 +36,7 @@ export function CitationCluster({
           e.stopPropagation();
           onSelect?.(num, unique);
         }}
-        className={`ml-1 inline-flex h-[18px] min-w-[18px] -translate-y-[1px] items-center justify-center rounded-full bg-blue-600/[0.1] px-1.5 font-mono text-[10px] font-semibold text-blue-700 transition-all duration-150 hover:bg-blue-600 hover:text-white active:scale-95 align-baseline ${className}`}
+        className={`ml-1 inline-flex h-[18px] min-w-[18px] -translate-y-[1px] items-center justify-center rounded-full bg-dost-500/[0.12] px-1.5 font-mono text-[10px] font-semibold text-dost-700 transition-all duration-150 hover:bg-dost-500 hover:text-white active:scale-95 align-baseline ${className}`}
         title={`Inspect official source [${num}]`}
       >
         {num}
@@ -70,11 +70,11 @@ export function CitationCluster({
         aria-label={`Inspect ${unique.length} cited sources: ${unique.join(", ")}`}
       >
         {/* Primary source circle */}
-        <span className="relative z-10 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-blue-100 px-1 font-mono text-[10px] font-semibold text-blue-700 ring-[1.5px] ring-[#FBFBFD] transition-colors duration-150 group-hover/cite:bg-blue-600 group-hover/cite:text-white">
+        <span className="relative z-10 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-dost-100 px-1 font-mono text-[10px] font-semibold text-dost-700 ring-[1.5px] ring-[#FBFCFD] transition-colors duration-150 group-hover/cite:bg-dost-500 group-hover/cite:text-white">
           {lead}
         </span>
         {/* Tucked stacked overflow pill */}
-        <span className="-ml-1.5 inline-flex h-[18px] items-center justify-center rounded-full bg-slate-100 pl-2 pr-1.5 font-mono text-[9.5px] font-semibold text-slate-500 ring-[1.5px] ring-[#FBFBFD] transition-colors duration-150 group-hover/cite:bg-blue-100 group-hover/cite:text-blue-700">
+        <span className="-ml-1.5 inline-flex h-[18px] items-center justify-center rounded-full bg-sei-50 pl-2 pr-1.5 font-mono text-[9.5px] font-semibold text-sei-700 ring-[1.5px] ring-[#FBFCFD] transition-colors duration-150 group-hover/cite:bg-sei-100 group-hover/cite:text-sei-700">
           +{extraCount}
         </span>
       </button>
@@ -96,7 +96,7 @@ export function CitationCluster({
                   setOpen(false);
                   onSelect?.(num, [num]);
                 }}
-                className="inline-flex h-[20px] min-w-[20px] items-center justify-center rounded-full bg-blue-600/[0.08] px-1.5 font-mono text-[10px] font-semibold text-blue-700 transition-colors hover:bg-blue-600 hover:text-white"
+                className="inline-flex h-[20px] min-w-[20px] items-center justify-center rounded-full bg-dost-500/[0.1] px-1.5 font-mono text-[10px] font-semibold text-dost-700 transition-colors hover:bg-dost-500 hover:text-white"
                 title={`Inspect source [${num}]`}
               >
                 {num}

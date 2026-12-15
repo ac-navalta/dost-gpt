@@ -70,13 +70,13 @@ function groupRowRuns(line: AsciiCell[]): SpanRun[] {
 function roleClassName(role: CellRole): string {
   switch (role) {
     case "bright":
-      return "text-blue-600 font-bold";
+      return "text-dost-500 font-bold";
     case "accent":
-      return "text-blue-500 font-medium";
+      return "text-sei-500 font-medium";
     case "structure":
-      return "text-slate-800";
+      return "text-neutral-950";
     case "dim":
-      return "text-slate-400";
+      return "text-neutral-400";
     default:
       return "";
   }
@@ -313,10 +313,10 @@ export function AsciiLogo() {
       title={`${activeLabel} (drag to rotate, click to morph)`}
       role="img"
     >
-      {/* Subtle ambient glow behind the 3D ASCII sculpture */}
+      {/* Subtle DOST Cyan + SEI Gold ambient glow behind the 3D ASCII sculpture */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 -z-10 mx-auto my-auto h-28 w-32 rounded-full bg-blue-500/[0.08] blur-2xl"
+        className="pointer-events-none absolute inset-0 -z-10 mx-auto my-auto h-28 w-36 rounded-full bg-gradient-to-tr from-dost-500/[0.11] via-sei-500/[0.08] to-dost-500/[0.06] blur-2xl"
       />
 
       <pre className="font-mono text-[6.5px] sm:text-[7.5px] leading-[1.06] tracking-[0.04em] text-center">
