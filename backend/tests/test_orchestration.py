@@ -359,3 +359,62 @@ def test_regional_chitchat_and_catalog_fast_paths() -> None:
     uni = plan_query("Partner universities", use_llm=False)
     assert uni.intent == "scholarship_qa"
     assert uni.planner_mode == "fast_path"
+
+
+def test_tier2_chitchat_emits_contextual_direct_reply_without_reintroducing() -> None:
+    import pytest
+
+    import dostgpt.orchestration.planner as planner_mod
+    import dostgpt.pipeline as pipeline_mod
+
+    mp = pytest.MonkeyPatch()
+
+    def _fake_llm_planner(_prompt: str) -> planner_mod._LLMPlanOutput:
+        return planner_mod._LLMPlanOutput(
+            intent="chitchat",
+            standalone_query="Let me think!",
+            response_language="en",
+            direct_reply="Take your time! Let me know whenever you're ready.",
+        )
+
+    mp.setattr(planner_mod, "_call_llm_planner", _fake_llm_planner)
+    try:
+        plan = plan_query("Let me think!", use_llm=True)
+        assert plan.intent == "chitchat"
+        assert plan.direct_reply == "Take your time! Let me know whenever you're ready."
+
+        events = list(
+            pipeline_mod.stream_question(
+                None,  # type: ignore[arg-type]
+                "Let me think!",
+                use_llm_planner=True,
+            )
+        )
+        done = next(e for e in events if e["type"] == "done")
+        assert done["answer"] == "Take your time! Let me know whenever you're ready."
+    finally:
+        mp.undo()
+
+
+def test_tier2_ignores_direct_reply_on_factual_intents() -> None:
+    import pytest
+
+    import dostgpt.orchestration.planner as planner_mod
+
+    mp = pytest.MonkeyPatch()
+
+    def _fake_llm_planner(_prompt: str) -> planner_mod._LLMPlanOutput:
+        return planner_mod._LLMPlanOutput(
+            intent="scholarship_qa",
+            standalone_query="What is the JLSS monthly stipend?",
+            target_programs=["jlss"],
+            direct_reply="Should never be used for factual RAG queries.",
+        )
+
+    mp.setattr(planner_mod, "_call_llm_planner", _fake_llm_planner)
+    try:
+        plan = plan_query("Magkano ang JLSS stipend?", use_llm=True)
+        assert plan.intent == "scholarship_qa"
+        assert plan.direct_reply is None
+    finally:
+        mp.undo()
