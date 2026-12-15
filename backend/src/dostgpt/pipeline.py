@@ -26,6 +26,7 @@ from dostgpt.guardrails.output_guard import (
     should_abstain,
     verify_citations,
 )
+from dostgpt.orchestration.cache import TTLCache
 from dostgpt.orchestration.memory import sanitize_history
 from dostgpt.orchestration.planner import plan_query
 from dostgpt.orchestration.schemas import ChatMessage, QueryPlan
@@ -37,9 +38,23 @@ from dostgpt.retrieval.search import (
     default_query_embedder,
     get_default_reranker,
     hybrid_retrieve,
+    retrieve_program_catalog,
 )
 
 logger = logging.getLogger(__name__)
+
+# Bounded TTL cache for verified single-turn FAQ responses (protects free-tier quota & slashes TTFT)
+_FAQ_CACHE: TTLCache[tuple[str, str], RAGResponse] = TTLCache(maxsize=128, ttl_seconds=600.0)
+
+
+def clear_response_cache() -> None:
+    """Clear the in-memory single-turn FAQ response cache."""
+    _FAQ_CACHE.clear()
+
+
+def _faq_cache_key(sanitized_query: str, explicit_program: str | None) -> tuple[str, str]:
+    normalized = " ".join(sanitized_query.strip().lower().split())
+    return (normalized, (explicit_program or "").strip().lower())
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,6 +150,12 @@ def _execute_retrieval(
 ) -> RetrievalResult:
     settings = get_settings()
     reranker = get_default_reranker(settings.reranker_backend)
+
+    # Broad catalog intent: pull 1 canonical overview chunk per active scholarship program
+    if plan.intent == "catalog":
+        catalog = retrieve_program_catalog(session)
+        if catalog.chunks:
+            return catalog
 
     # Multi-query fan-out for comparison intents: Stage-1 RRF per branch + ONE joint Stage-2 rerank
     if plan.intent == "comparison" and len(plan.sub_queries) >= 2:
@@ -261,8 +282,36 @@ def answer_question(
             total_ms=round((time.perf_counter() - t_start) * 1000, 1),
         )
 
-    # 2. Sanitize In-Session History + Tiered Query Orchestration
+    # 2. Sanitize In-Session History + Single-Turn FAQ Cache Lookup
     clean_history = sanitize_history(history)
+    cache_eligible = (
+        not clean_history and use_llm_planner and embed_query_fn is default_query_embedder
+    )
+    cache_key = _faq_cache_key(guard.sanitized_query, explicit_program)
+    if cache_eligible:
+        cached = _FAQ_CACHE.get(cache_key)
+        if cached is not None:
+            return RAGResponse(
+                trace_id=trace_id,
+                answer=cached.answer,
+                intent=cached.intent,
+                abstained=False,
+                blocked_reason=None,
+                model=cached.model,
+                prompt_version=PROMPT_VERSION,
+                resolved_query=cached.resolved_query,
+                target_programs=list(cached.target_programs),
+                academic_year=cached.academic_year,
+                sources=list(cached.sources),
+                valid_citations=list(cached.valid_citations),
+                invalid_citations=[],
+                top_relevance_score=cached.top_relevance_score,
+                retrieval_ms=0.0,
+                total_ms=round((time.perf_counter() - t_start) * 1000, 1),
+                prompt_tokens=0,
+                output_tokens=0,
+            )
+
     plan = plan_query(
         guard.sanitized_query,
         history=clean_history,
@@ -334,7 +383,7 @@ def answer_question(
     cit_report = verify_citations(gen.text, num_sources=len(retrieval.chunks))
     sources = _to_source_citations(retrieval.chunks, cited_indices=set(cit_report.valid_citations))
 
-    return RAGResponse(
+    response_obj = RAGResponse(
         trace_id=trace_id,
         answer=cit_report.cleaned_answer,
         intent=plan.intent,
@@ -354,6 +403,9 @@ def answer_question(
         prompt_tokens=gen.prompt_tokens,
         output_tokens=gen.output_tokens,
     )
+    if cache_eligible and cit_report.has_grounded_citations:
+        _FAQ_CACHE.set(cache_key, response_obj)
+    return response_obj
 
 
 def stream_question(
@@ -400,6 +452,43 @@ def stream_question(
         return
 
     clean_history = sanitize_history(history)
+    cache_eligible = (
+        not clean_history and use_llm_planner and embed_query_fn is default_query_embedder
+    )
+    cache_key = _faq_cache_key(guard.sanitized_query, explicit_program)
+    if cache_eligible:
+        cached = _FAQ_CACHE.get(cache_key)
+        if cached is not None:
+            yield {
+                "type": "meta",
+                "trace_id": trace_id,
+                "intent": cached.intent,
+                "abstained": False,
+                "blocked_reason": None,
+                "model": cached.model,
+                "prompt_version": PROMPT_VERSION,
+                "resolved_query": cached.resolved_query,
+                "target_programs": list(cached.target_programs),
+                "academic_year": cached.academic_year,
+                "top_relevance_score": cached.top_relevance_score,
+                "retrieval_ms": 0.0,
+                "sources": [serialize_source_public(s) for s in cached.sources],
+            }
+            yield {"type": "token", "text": cached.answer}
+            yield {
+                "type": "done",
+                "trace_id": trace_id,
+                "model": cached.model,
+                "answer": cached.answer,
+                "valid_citations": list(cached.valid_citations),
+                "invalid_citations": [],
+                "total_ms": round((time.perf_counter() - t_start) * 1000, 1),
+                "prompt_tokens": 0,
+                "output_tokens": 0,
+            }
+            return
+
+    yield {"type": "status", "stage": "planning", "label": "Understanding your question…"}
     plan = plan_query(
         guard.sanitized_query,
         history=clean_history,
@@ -435,6 +524,7 @@ def stream_question(
         }
         return
 
+    yield {"type": "status", "stage": "retrieving", "label": "Searching official DOST-SEI docs…"}
     retrieval = _execute_retrieval(session, plan, embed_query_fn=embed_query_fn)
     initial_sources = _to_source_citations(retrieval.chunks)
 
@@ -484,6 +574,7 @@ def stream_question(
         "sources": [serialize_source_public(s) for s in initial_sources],
     }
 
+    yield {"type": "status", "stage": "generating", "label": "Drafting grounded answer…"}
     system_instruction = build_system_instruction(retrieval.chunks)
     parts: list[str] = []
     prompt_tokens = 0
@@ -525,6 +616,35 @@ def stream_question(
         prompt_tokens = gen.prompt_tokens
         output_tokens = gen.output_tokens
     cit_report = verify_citations(full_text, num_sources=len(retrieval.chunks))
+    total_ms = round((time.perf_counter() - t_start) * 1000, 1)
+    if cache_eligible and cit_report.has_grounded_citations:
+        cited_sources = _to_source_citations(
+            retrieval.chunks,
+            cited_indices=set(cit_report.valid_citations),
+        )
+        _FAQ_CACHE.set(
+            cache_key,
+            RAGResponse(
+                trace_id=trace_id,
+                answer=cit_report.cleaned_answer,
+                intent=plan.intent,
+                abstained=False,
+                blocked_reason=None,
+                model=actual_model,
+                prompt_version=PROMPT_VERSION,
+                resolved_query=plan.standalone_query,
+                target_programs=plan.target_programs,
+                academic_year=plan.academic_year,
+                sources=cited_sources,
+                valid_citations=cit_report.valid_citations,
+                invalid_citations=cit_report.invalid_citations,
+                top_relevance_score=retrieval.top_relevance_score,
+                retrieval_ms=retrieval.latency_ms,
+                total_ms=total_ms,
+                prompt_tokens=prompt_tokens,
+                output_tokens=output_tokens,
+            ),
+        )
     yield {
         "type": "done",
         "trace_id": trace_id,
@@ -532,7 +652,7 @@ def stream_question(
         "answer": cit_report.cleaned_answer,
         "valid_citations": cit_report.valid_citations,
         "invalid_citations": cit_report.invalid_citations,
-        "total_ms": round((time.perf_counter() - t_start) * 1000, 1),
+        "total_ms": total_ms,
         "prompt_tokens": prompt_tokens,
         "output_tokens": output_tokens,
     }

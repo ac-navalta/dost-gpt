@@ -10,10 +10,16 @@ from google.genai import types
 from pydantic import BaseModel, Field
 
 from dostgpt.core.gemini import generate_with_fallback
+from dostgpt.orchestration.cache import TTLCache
 from dostgpt.retrieval.fusion import deduplicate_near_duplicates
 from dostgpt.retrieval.schemas import RetrievedChunk
 
 logger = logging.getLogger(__name__)
+
+_RERANK_CACHE: TTLCache[tuple[str, tuple[str, ...]], dict[int, float]] = TTLCache(
+    maxsize=256,
+    ttl_seconds=900.0,
+)
 
 
 class Reranker(Protocol):
@@ -121,22 +127,30 @@ class GeminiListwiseReranker:
             return []
 
         window = list(candidates[: self.max_candidates])
-        passages = []
-        for idx, c in enumerate(window, start=1):
-            snippet = c.contextual_text[: self.max_chars_per_passage]
-            passages.append(
-                f"[{idx}] Program={c.program} | Cycle={c.academic_year or 'evergreen'} | "
-                f"Current={c.is_current}\n{snippet}"
-            )
+        cache_key = (
+            " ".join(query.strip().lower().split()),
+            tuple(str(c.chunk_id) for c in window),
+        )
+        score_map = _RERANK_CACHE.get(cache_key)
+        if score_map is None:
+            passages = []
+            for idx, c in enumerate(window, start=1):
+                snippet = c.contextual_text[: self.max_chars_per_passage]
+                passages.append(
+                    f"[{idx}] Program={c.program} | Cycle={c.academic_year or 'evergreen'} | "
+                    f"Current={c.is_current}\n{snippet}"
+                )
 
-        prompt = f"Query: {query}\n\nCandidate Passages:\n\n" + "\n\n---\n\n".join(passages)
-        try:
-            parsed = _call_gemini_reranker(prompt)
-        except Exception as exc:
-            logger.warning("Gemini reranker failed (%s); falling back to RRF order", exc)
-            return self._fallback.rerank(query, candidates, top_n=top_n)
+            prompt = f"Query: {query}\n\nCandidate Passages:\n\n" + "\n\n---\n\n".join(passages)
+            try:
+                parsed = _call_gemini_reranker(prompt)
+            except Exception as exc:
+                logger.warning("Gemini reranker failed (%s); falling back to RRF order", exc)
+                return self._fallback.rerank(query, candidates, top_n=top_n)
 
-        score_map = {item.idx: item.score for item in parsed.scores}
+            score_map = {item.idx: item.score for item in parsed.scores}
+            _RERANK_CACHE.set(cache_key, score_map)
+
         scored: list[RetrievedChunk] = []
         for idx, cand in enumerate(window, start=1):
             llm_score = score_map.get(idx, 0.0)
