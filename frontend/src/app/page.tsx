@@ -21,12 +21,57 @@ import {
   streamChat,
 } from "@/lib/api";
 import type {
+  ChatMessageDTO,
   CorpusStatusResponse,
   HealthResponse,
   ProgramInfo,
   SourceDTO,
   UIMessage,
 } from "@/lib/types";
+
+const MAX_HISTORY_MESSAGES = 8;
+
+function createSessionId(): string {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `sess-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/**
+ * Build clean alternating user/assistant history for the current in-memory session.
+ * Drops in-flight, errored, blocked, or abstained turns (along with their paired user
+ * prompt) so noisy failures never pollute follow-up query rewriting or generation.
+ */
+function buildSessionHistory(
+  messages: UIMessage[],
+  maxMessages = MAX_HISTORY_MESSAGES,
+): ChatMessageDTO[] {
+  const clean: ChatMessageDTO[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i];
+    if (msg.isStreaming || !msg.content.trim()) continue;
+
+    if (msg.role === "user") {
+      const next = messages[i + 1];
+      const nextIsUsableAssistant =
+        next?.role === "assistant" &&
+        !next.isStreaming &&
+        !next.isError &&
+        !next.abstained &&
+        next.intent !== "blocked" &&
+        next.content.trim().length > 0;
+
+      if (nextIsUsableAssistant) {
+        clean.push(
+          { role: "user", content: msg.content },
+          { role: "assistant", content: next.content },
+        );
+        i++; // consumed paired assistant reply
+      }
+    }
+  }
+  return clean.slice(-maxMessages);
+}
 
 const STARTER_PROMPTS = [
   "What are the eligibility criteria and deadlines for the 2027 DOST Undergraduate Scholarship?",
@@ -56,12 +101,15 @@ export default function HomePage() {
   );
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  const sessionIdRef = useRef<string>(
-    typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID()
-      : `sess-${Date.now()}`,
-  );
+  const sessionIdRef = useRef<string>(createSessionId());
+  const abortControllerRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -100,14 +148,25 @@ export default function HomePage() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
+  function handleNewChat() {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    sessionIdRef.current = createSessionId();
+    setMessages([]);
+    setIsSending(false);
+    setDrawerOpen(false);
+    setDrawerSources([]);
+    setDrawerValidCitations([]);
+    setHighlightedSource(null);
+  }
+
   async function handleSubmit(questionText?: string) {
     const trimmed = (questionText ?? input).trim();
     if (!trimmed || isSending) return;
 
-    const history = messages
-      .filter((m) => !m.isStreaming && m.content.trim().length > 0)
-      .slice(-8)
-      .map((m) => ({ role: m.role, content: m.content }));
+    const history = buildSessionHistory(messages);
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     const userMsg: UIMessage = {
       id: `u-${Date.now()}`,
@@ -132,6 +191,7 @@ export default function HomePage() {
         history,
         program: selectedProgram,
         sessionId: sessionIdRef.current,
+        signal: controller.signal,
         onEvent: (event) => {
           if (event.type === "meta") {
             setMessages((prev) =>
@@ -203,6 +263,7 @@ export default function HomePage() {
                       ...m,
                       content: event.message,
                       isStreaming: false,
+                      isError: true,
                     }
                   : m,
               ),
@@ -211,6 +272,9 @@ export default function HomePage() {
         },
       });
     } catch (err) {
+      if (controller.signal.aborted) {
+        return;
+      }
       const msg =
         err instanceof Error ? err.message : "Could not reach the DOST-GPT API.";
       setMessages((prev) =>
@@ -220,12 +284,16 @@ export default function HomePage() {
                 ...m,
                 content: `Unable to reach the backend right now (${msg}). Make sure the FastAPI server is running.`,
                 isStreaming: false,
+                isError: true,
               }
             : m,
         ),
       );
     } finally {
-      setIsSending(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setIsSending(false);
+      }
     }
   }
 
@@ -284,10 +352,7 @@ export default function HomePage() {
           {messages.length > 0 && (
             <button
               type="button"
-              onClick={() => {
-                setMessages([]);
-                setDrawerOpen(false);
-              }}
+              onClick={handleNewChat}
               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
             >
               <RefreshCw className="h-3.5 w-3.5" />

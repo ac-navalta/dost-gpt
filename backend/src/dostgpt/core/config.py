@@ -50,6 +50,11 @@ class Settings(BaseSettings):
     retrieval_top_n: int = 6
     abstention_threshold: float = Field(default=0.45, ge=0.0, le=1.0)
 
+    # --- In-Session Conversation Memory ---
+    history_max_messages: int = Field(default=8, ge=0, le=20)
+    history_max_chars: int = Field(default=8_000, ge=500, le=32_000)
+    planner_history_messages: int = Field(default=6, ge=0, le=12)
+
     # --- App / Runtime ---
     app_env: str = "development"
     log_level: str = "INFO"

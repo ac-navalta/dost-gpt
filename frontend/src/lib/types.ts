@@ -59,6 +59,7 @@ export interface UIMessage {
   validCitations?: number[];
   feedback?: -1 | 1 | null;
   isStreaming?: boolean;
+  isError?: boolean;
 }
 
 export interface StreamMetaEvent {

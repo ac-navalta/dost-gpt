@@ -26,6 +26,7 @@ from dostgpt.guardrails.output_guard import (
     should_abstain,
     verify_citations,
 )
+from dostgpt.orchestration.memory import sanitize_history
 from dostgpt.orchestration.planner import plan_query
 from dostgpt.orchestration.schemas import ChatMessage, QueryPlan
 from dostgpt.retrieval.fusion import deduplicate_near_duplicates, reciprocal_rank_fusion
@@ -260,10 +261,11 @@ def answer_question(
             total_ms=round((time.perf_counter() - t_start) * 1000, 1),
         )
 
-    # 2. Tiered Query Orchestration
+    # 2. Sanitize In-Session History + Tiered Query Orchestration
+    clean_history = sanitize_history(history)
     plan = plan_query(
         guard.sanitized_query,
-        history=history,
+        history=clean_history,
         explicit_program=explicit_program,
         use_llm=use_llm_planner,
     )
@@ -327,7 +329,7 @@ def answer_question(
     gen = generate_answer(
         system_instruction=system_instruction,
         question=guard.sanitized_query,
-        history=history,
+        history=clean_history,
     )
     cit_report = verify_citations(gen.text, num_sources=len(retrieval.chunks))
     sources = _to_source_citations(retrieval.chunks, cited_indices=set(cit_report.valid_citations))
@@ -397,9 +399,10 @@ def stream_question(
         }
         return
 
+    clean_history = sanitize_history(history)
     plan = plan_query(
         guard.sanitized_query,
-        history=history,
+        history=clean_history,
         explicit_program=explicit_program,
         use_llm=use_llm_planner,
     )
@@ -490,7 +493,7 @@ def stream_question(
         for delta, p_tok, o_tok, served_model in stream_answer(
             system_instruction=system_instruction,
             question=guard.sanitized_query,
-            history=history,
+            history=clean_history,
         ):
             actual_model = served_model
             if delta:
@@ -512,7 +515,7 @@ def stream_question(
         gen = generate_answer(
             system_instruction=system_instruction,
             question=guard.sanitized_query,
-            history=history,
+            history=clean_history,
         )
         if parts:
             yield {"type": "reset"}
