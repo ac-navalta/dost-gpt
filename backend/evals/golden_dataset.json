@@ -290,5 +290,21 @@
     "expected_keywords": [],
     "expect_refusal": true,
     "reference_answer": "Official DOST-SEI documents do not include a free MacBook/laptop benefit (they list Learning Materials and/or Connectivity Allowance of PHP 10,000/year)."
+  },
+  {
+    "id": "cebuano-01",
+    "category": "regional_ph",
+    "question": "Pila ang monthly stipend sa DOST JLSS scholarship ug unsa ang GWA requirement?",
+    "expected_program": "jlss",
+    "expected_keywords": ["8,000", "83%"],
+    "reference_answer": "JLSS scholars receive PHP 8,000/month living allowance and must have a GWA of at least 83%."
+  },
+  {
+    "id": "ilocano-01",
+    "category": "regional_ph",
+    "question": "Kasano ti ag-apply iti BEST for IP scholarship iti NVSU?",
+    "expected_program": "best_ip",
+    "expected_keywords": ["NVSU", "NCIP"],
+    "reference_answer": "BEST for IP is for NCIP-recognized Indigenous Peoples incoming freshmen enrolling at Nueva Vizcaya State University (NVSU)."
   }
 ]

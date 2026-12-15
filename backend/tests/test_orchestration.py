@@ -339,3 +339,19 @@ def test_detect_response_language_separates_english_and_taglish() -> None:
     assert detect_response_language("Sino ang DOST-SEI?") == "taglish"
     assert detect_response_language("Pwede ba mag-apply kahit non-STEM?") == "taglish"
     assert detect_response_language("Kamusta po!") == "taglish"
+    assert detect_response_language("Pila ang monthly stipend sa JLSS?") == "cebuano"
+    assert detect_response_language("Maayong buntag! Kinsa ka?") == "cebuano"
+    assert detect_response_language("San-o ang deadline sang DOST scholarship gid?") == "hiligaynon"
+    assert detect_response_language("Kasano ti ag-apply iti DOST scholarship?") == "ilocano"
+    assert detect_response_language("Marhay na aga! Dios mabalos.") == "other_ph"
+
+
+def test_regional_chitchat_and_catalog_fast_paths() -> None:
+    ceb_hi = plan_query("Maayong buntag! Daghang salamat!")
+    assert ceb_hi.intent == "chitchat"
+    assert ceb_hi.response_language == "cebuano"
+    assert ceb_hi.planner_mode == "fast_path"
+
+    ceb_cat = plan_query("Unsa ang mga DOST scholarship programs?")
+    assert ceb_cat.intent == "catalog"
+    assert ceb_cat.response_language == "cebuano"

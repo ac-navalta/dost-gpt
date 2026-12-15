@@ -203,3 +203,28 @@ def test_sse_mid_stream_503_recovers_via_reset_and_synchronous_fallback() -> Non
         assert done["valid_citations"] == [1]
     finally:
         mp.undo()
+
+
+def test_security_headers_and_input_schema_validation() -> None:
+    resp = client.get("/api/v1/health")
+    assert resp.status_code == 200
+    assert resp.headers.get("x-content-type-options") == "nosniff"
+    assert resp.headers.get("x-frame-options") == "DENY"
+    assert resp.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+
+    bad_prog = client.post(
+        "/api/v1/chat",
+        json={"question": "Hello!", "program": "ugs; DROP TABLE chunks;"},
+    )
+    assert bad_prog.status_code == 422
+
+    bad_sess = client.post(
+        "/api/v1/chat",
+        json={"question": "Hello!", "session_id": "<script>alert(1)</script>"},
+    )
+    assert bad_sess.status_code == 422
+
+    ceb = client.post("/api/v1/chat", json={"question": "Maayong buntag! Kinsa ka?"})
+    assert ceb.status_code == 200
+    assert "Aiko" in ceb.json()["answer"]
+    assert "Pangutana lang" in ceb.json()["answer"]
