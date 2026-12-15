@@ -1277,3 +1277,63 @@ export function applyBootReveal(
   }
   return grid;
 }
+
+const ROLE_PRIORITY: Record<CellRole, number> = {
+  empty: 0,
+  dim: 1,
+  structure: 2,
+  accent: 3,
+  bright: 4,
+};
+
+/**
+ * Downsample the 65x25 3D framebuffer into a crisp miniature pure-ASCII grid
+ * (e.g. 21x9) using priority + depth preservation so thin 3D orbits, helices,
+ * and silhouettes remain bold and legible at icon scale.
+ */
+export function downsampleGrid(
+  grid: AsciiCell[][],
+  targetCols = 21,
+  targetRows = 9,
+): AsciiCell[][] {
+  const out: AsciiCell[][] = Array.from({ length: targetRows }, () =>
+    Array.from({ length: targetCols }, () => ({
+      char: " ",
+      z: -999,
+      role: "empty" as CellRole,
+      intensity: 0,
+    })),
+  );
+
+  for (let tr = 0; tr < targetRows; tr++) {
+    const r0 = Math.floor((tr * ROWS) / targetRows);
+    const r1 = Math.max(r0 + 1, Math.ceil(((tr + 1) * ROWS) / targetRows));
+
+    for (let tc = 0; tc < targetCols; tc++) {
+      const c0 = Math.floor((tc * COLS) / targetCols);
+      const c1 = Math.max(c0 + 1, Math.ceil(((tc + 1) * COLS) / targetCols));
+
+      let best: AsciiCell | null = null;
+      let bestScore = -Infinity;
+
+      for (let r = r0; r < Math.min(ROWS, r1); r++) {
+        for (let c = c0; c < Math.min(COLS, c1); c++) {
+          const cell = grid[r][c];
+          if (cell.role === "empty" || cell.char === " ") continue;
+          const score =
+            ROLE_PRIORITY[cell.role] * 2.4 + cell.z * 0.9 + cell.intensity;
+          if (score > bestScore) {
+            bestScore = score;
+            best = cell;
+          }
+        }
+      }
+
+      if (best) {
+        out[tr][tc] = { ...best };
+      }
+    }
+  }
+
+  return out;
+}

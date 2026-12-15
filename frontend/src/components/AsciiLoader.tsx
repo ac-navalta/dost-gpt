@@ -2,21 +2,15 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-
-/**
- * Pure 7-bit ASCII 3x5 kinetic starburst / mini-atom animation frames.
- * Strictly printable ASCII (0x20..0x7E) — bare and weightless directly on the canvas.
- */
-const STARBURST_FRAMES = [
-  "  .  \n-(*)-\n  '  ",
-  " \\ / \n  @  \n / \\ ",
-  "  |  \n~ # ~\n  |  ",
-  " / \\ \n  *  \n \\ / ",
-  " .+. \n: O :\n '+' ",
-  " \\ / \n  +  \n / \\ ",
-  "  :  \n- @ -\n  :  ",
-  " / \\ \n  o  \n \\ / ",
-];
+import {
+  clamp,
+  downsampleGrid,
+  morphGrids,
+  STEM_SCENES,
+  type AsciiCell,
+  type CellRole,
+  type PointerState,
+} from "@/components/asciiScenes";
 
 const STAGE_VERBS: Record<string, string[]> = {
   planning: [
@@ -58,6 +52,57 @@ const STAGE_VERBS: Record<string, string[]> = {
   ],
 };
 
+const MINI_HOLD_SEC = 2.1;
+const MINI_MORPH_SEC = 0.65;
+const OPACITY_BUCKETS = [0.28, 0.52, 0.76, 1.0];
+const IDLE_POINTER: PointerState = { x: 0, y: 0, active: false };
+
+interface SpanRun {
+  text: string;
+  role: CellRole;
+  opacity: number;
+}
+
+function groupMiniRow(line: AsciiCell[]): SpanRun[] {
+  const runs: SpanRun[] = [];
+  for (let i = 0; i < line.length; i++) {
+    const cell = line[i];
+    const role: CellRole = cell.char === " " ? "empty" : cell.role;
+    const opacity =
+      role === "empty"
+        ? 1
+        : OPACITY_BUCKETS[
+            clamp(
+              Math.round(cell.intensity * (OPACITY_BUCKETS.length - 1)),
+              0,
+              OPACITY_BUCKETS.length - 1,
+            )
+          ];
+    const prev = runs[runs.length - 1];
+    if (prev && prev.role === role && prev.opacity === opacity) {
+      prev.text += cell.char;
+    } else {
+      runs.push({ text: cell.char, role, opacity });
+    }
+  }
+  return runs;
+}
+
+function miniRoleClass(role: CellRole): string {
+  switch (role) {
+    case "bright":
+      return "text-blue-600 font-bold";
+    case "accent":
+      return "text-blue-500";
+    case "structure":
+      return "text-slate-700";
+    case "dim":
+      return "text-slate-400";
+    default:
+      return "";
+  }
+}
+
 export function formatElapsed(ms: number): string {
   const safeMs = Math.max(0, ms);
   const seconds = safeMs / 1000;
@@ -83,10 +128,9 @@ interface AsciiLoaderProps {
 }
 
 /**
- * Minimal, borderless pure-ASCII waiting indicator:
- * - Floating 3x5 pure-ASCII kinetic starburst directly on the canvas (no pill box)
- * - Soft, understated shimmering status phrase
- * - Quiet live monospace timer (0.1s resolution)
+ * Minimal, borderless waiting indicator featuring a miniaturized live 3D
+ * pure-ASCII STEM sculpture (the exact same Atom -> Cell -> DNA -> ... loop
+ * as Aiko's hero emblem) paired with quiet shimmering status text and a live timer.
  */
 export function AsciiLoader({
   stage,
@@ -97,12 +141,19 @@ export function AsciiLoader({
   const fallbackStartRef = useRef<number>(startedAt ?? Date.now());
   const originTime = startedAt ?? fallbackStartRef.current;
 
-  const [frame, setFrame] = useState(0);
+  const [time, setTime] = useState(0);
   const [verbTick, setVerbTick] = useState(0);
   const [elapsedMs, setElapsedMs] = useState(() =>
     Math.max(0, Date.now() - originTime),
   );
   const [reducedMotion, setReducedMotion] = useState(false);
+
+  const cycleRef = useRef({
+    fromIdx: 0,
+    toIdx: 1,
+    morphProgress: 0,
+    phaseElapsed: 0,
+  });
 
   const effectiveStage = isWriting
     ? "streaming"
@@ -124,14 +175,56 @@ export function AsciiLoader({
     return () => media.removeEventListener("change", onChange);
   }, []);
 
+  // Brisk 24fps miniature 3D STEM animation + morph cycle
   useEffect(() => {
-    if (reducedMotion) return;
-    const id = window.setInterval(() => {
-      setFrame((f) => (f + 1) % STARBURST_FRAMES.length);
-    }, 115);
-    return () => window.clearInterval(id);
+    if (reducedMotion) {
+      setTime(0.8);
+      return;
+    }
+
+    let rafId = 0;
+    let start: number | null = null;
+    let lastRender = 0;
+    const targetFrameMs = 1000 / 24;
+
+    const tick = (now: number) => {
+      if (start === null) {
+        start = now;
+        lastRender = now;
+      }
+
+      if (now - lastRender >= targetFrameMs) {
+        const dt = Math.min((now - lastRender) / 1000, 0.08);
+        const elapsed = ((now - start) / 1000) * 1.45; // slightly livelier spin at mini scale
+
+        const c = cycleRef.current;
+        if (c.morphProgress > 0) {
+          c.morphProgress += dt / MINI_MORPH_SEC;
+          if (c.morphProgress >= 1) {
+            c.fromIdx = c.toIdx;
+            c.toIdx = (c.fromIdx + 1) % STEM_SCENES.length;
+            c.morphProgress = 0;
+            c.phaseElapsed = 0;
+          }
+        } else {
+          c.phaseElapsed += dt;
+          if (c.phaseElapsed >= MINI_HOLD_SEC) {
+            c.morphProgress = 0.001;
+          }
+        }
+
+        setTime(elapsed);
+        lastRender = now;
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
   }, [reducedMotion]);
 
+  // Creative status phrase rotation (every 2.3s)
   useEffect(() => {
     const id = window.setInterval(() => {
       setVerbTick((t) => t + 1);
@@ -139,6 +232,7 @@ export function AsciiLoader({
     return () => window.clearInterval(id);
   }, [effectiveStage]);
 
+  // Live elapsed timer (100ms precision)
   useEffect(() => {
     setElapsedMs(Math.max(0, Date.now() - originTime));
     const id = window.setInterval(() => {
@@ -146,6 +240,23 @@ export function AsciiLoader({
     }, 100);
     return () => window.clearInterval(id);
   }, [originTime]);
+
+  const miniRowRuns = useMemo(() => {
+    const c = cycleRef.current;
+    const fromGrid = STEM_SCENES[c.fromIdx].render(time, IDLE_POINTER);
+    const fullGrid =
+      c.morphProgress > 0
+        ? morphGrids(
+            fromGrid,
+            STEM_SCENES[c.toIdx].render(time, IDLE_POINTER),
+            c.morphProgress,
+            time,
+          )
+        : fromGrid;
+
+    const mini = downsampleGrid(fullGrid, 21, 9);
+    return mini.map(groupMiniRow);
+  }, [time]);
 
   const activePhrase = useMemo(() => {
     const pool = STAGE_VERBS[effectiveStage] ?? STAGE_VERBS.default;
@@ -170,16 +281,34 @@ export function AsciiLoader({
         transition: { duration: 0.24, ease: [0.22, 1, 0.36, 1] },
       }}
       transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-      className="mb-2.5 flex items-center gap-2 select-none"
+      className="mb-2.5 flex items-center gap-2.5 select-none"
       aria-live="polite"
     >
-      {/* Bare pure-ASCII kinetic starburst directly on canvas */}
-      <pre
+      {/* Miniaturized live 3D pure-ASCII STEM sculpture (21x9 scaled cleanly to icon size) */}
+      <div
         aria-hidden="true"
-        className="w-[26px] shrink-0 text-center font-mono text-[7px] font-semibold leading-[1.02] text-blue-600/80"
+        className="relative flex h-[34px] w-[46px] shrink-0 items-center justify-center overflow-visible"
       >
-        {STARBURST_FRAMES[frame]}
-      </pre>
+        <pre className="origin-center scale-[0.58] font-mono text-[6px] leading-[1.04] tracking-[0.03em] text-center">
+          {miniRowRuns.map((runs, rIdx) => (
+            <div key={rIdx} className="whitespace-pre">
+              {runs.map((run, idx) =>
+                run.role === "empty" ? (
+                  <React.Fragment key={idx}>{run.text}</React.Fragment>
+                ) : (
+                  <span
+                    key={idx}
+                    style={{ opacity: run.opacity }}
+                    className={miniRoleClass(run.role)}
+                  >
+                    {run.text}
+                  </span>
+                ),
+              )}
+            </div>
+          ))}
+        </pre>
+      </div>
 
       {/* Quiet, understated shimmering status verb */}
       <div className="relative flex h-[18px] items-center overflow-hidden">
