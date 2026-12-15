@@ -1,9 +1,9 @@
-name: Monthly Corpus Refresh
+name: Scheduled Corpus Refresh
 
 on:
   schedule:
-    # Run at 02:00 UTC on the 1st day of every month
-    - cron: "0 2 1 * *"
+    # Run weekly at 02:00 UTC every Monday so deadline/cycle updates are caught promptly
+    - cron: "0 2 * * 1"
   workflow_dispatch:
     inputs:
       sites:

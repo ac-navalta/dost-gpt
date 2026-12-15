@@ -1,0 +1,59 @@
+name: Prompt & Retrieval Evals
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_generation:
+        description: "Run end-to-end generation + OpenUI syntax evals (uses Gemini quota)"
+        type: boolean
+        required: false
+        default: false
+      limit:
+        description: "Optional max golden cases for generation eval (e.g., 10)"
+        required: false
+        default: "10"
+
+jobs:
+  run-evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
+
+      - name: Set up Python
+        run: uv python install
+
+      - name: Install dependencies (locked)
+        run: uv sync --locked --dev
+
+      - name: Run retrieval evaluation suite
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+        run: uv run python evals/retrieval_eval.py --output evals/retrieval_report.json
+
+      - name: Run generation & OpenUI evaluation suite
+        if: ${{ inputs.run_generation }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          EVAL_LIMIT: ${{ inputs.limit }}
+        run: uv run python evals/generation_eval.py --limit "${EVAL_LIMIT}" --output evals/generation_report.json
+
+      - name: Upload evaluation reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: dost-gpt-eval-reports
+          path: backend/evals/*_report.json
+          if-no-files-found: ignore
