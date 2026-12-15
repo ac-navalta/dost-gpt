@@ -91,13 +91,13 @@ function groupMiniRow(line: AsciiCell[]): SpanRun[] {
 function miniRoleClass(role: CellRole): string {
   switch (role) {
     case "bright":
-      return "text-blue-600 font-bold";
+      return "text-dost-500 font-bold";
     case "accent":
-      return "text-blue-500";
+      return "text-sei-500";
     case "structure":
-      return "text-slate-700";
+      return "text-neutral-900";
     case "dim":
-      return "text-slate-400";
+      return "text-neutral-400";
     default:
       return "";
   }

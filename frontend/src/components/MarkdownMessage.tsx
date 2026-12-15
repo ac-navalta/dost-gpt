@@ -248,7 +248,7 @@ export function MarkdownMessage({
           href={href}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-blue-600 underline decoration-blue-600/30 underline-offset-2 transition-colors hover:text-blue-800 hover:decoration-blue-600"
+          className="text-dost-700 underline decoration-dost-500/40 underline-offset-2 transition-colors hover:text-dost-900 hover:decoration-dost-500"
         >
           {children}
         </a>
@@ -279,7 +279,7 @@ export function MarkdownMessage({
   };
 
   return (
-    <div className="space-y-3 text-[15px] leading-[1.72] text-slate-800 selection:bg-blue-100 selection:text-blue-950">
+    <div className="space-y-3 text-[15px] leading-[1.72] text-neutral-800 selection:bg-dost-100 selection:text-dost-900">
       {segments.map((seg, idx) => {
         if (seg.type === "openui") {
           return (

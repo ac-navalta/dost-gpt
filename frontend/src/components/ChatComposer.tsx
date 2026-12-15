@@ -77,7 +77,7 @@ export function ChatComposer({
       }}
       className="relative w-full"
     >
-      <div className="relative flex items-end gap-2 rounded-[26px] border border-slate-200/90 bg-white/95 pl-5 pr-2.5 py-2.5 shadow-[0_10px_34px_-12px_rgba(15,23,42,0.09),0_2px_8px_-2px_rgba(15,23,42,0.04)] backdrop-blur-xl transition-all duration-300 focus-within:border-blue-500/35 focus-within:shadow-[0_14px_40px_-12px_rgba(37,99,235,0.18),0_0_0_4px_rgba(37,99,235,0.06)]">
+      <div className="relative flex items-end gap-2 rounded-[26px] border border-neutral-200/90 bg-white/95 pl-5 pr-2.5 py-2.5 shadow-[0_10px_34px_-12px_rgba(0,0,0,0.08),0_2px_8px_-2px_rgba(0,0,0,0.04)] backdrop-blur-xl transition-all duration-300 focus-within:border-dost-500/45 focus-within:shadow-[0_14px_40px_-12px_rgba(0,172,235,0.22),0_0_0_4px_rgba(0,172,235,0.08)]">
         <textarea
           ref={textareaRef}
           rows={1}
@@ -100,7 +100,7 @@ export function ChatComposer({
                 animate={{ scale: 1.9, opacity: 0 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.52, ease: [0.22, 1, 0.36, 1] }}
-                className="pointer-events-none absolute inset-0 rounded-full bg-blue-500/35"
+                className="pointer-events-none absolute inset-0 rounded-full bg-dost-500/35"
               />
             )}
           </AnimatePresence>
@@ -117,7 +117,7 @@ export function ChatComposer({
                 whileHover={{ scale: 1.05 }}
                 whileTap={{ scale: 0.9 }}
                 transition={{ type: "spring", stiffness: 420, damping: 24 }}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-slate-900 text-white shadow-sm transition-colors hover:bg-slate-800"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-black text-white shadow-sm transition-colors hover:bg-neutral-800"
                 aria-label="Stop generating"
                 title="Stop"
               >
@@ -139,8 +139,8 @@ export function ChatComposer({
                 transition={{ type: "spring", stiffness: 460, damping: 24 }}
                 className={`inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors duration-200 ${
                   canSend
-                    ? "bg-blue-600 text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.55)] hover:bg-blue-700"
-                    : "bg-slate-100 text-slate-300 cursor-default"
+                    ? "bg-dost-500 text-white shadow-[0_6px_16px_-4px_rgba(0,172,235,0.55)] hover:bg-dost-600"
+                    : "bg-neutral-100 text-neutral-300 cursor-default"
                 }`}
                 aria-label="Send message"
                 title="Send"
