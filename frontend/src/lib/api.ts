@@ -58,6 +58,7 @@ export async function streamChat(params: {
   history: ChatMessageDTO[];
   program: string | null;
   sessionId: string;
+  bypassCache?: boolean;
   onEvent: (event: StreamEvent) => void;
   signal?: AbortSignal;
 }): Promise<void> {
@@ -69,6 +70,7 @@ export async function streamChat(params: {
       history: params.history,
       program: params.program,
       session_id: params.sessionId,
+      bypass_cache: Boolean(params.bypassCache),
     }),
     signal: params.signal,
   });
