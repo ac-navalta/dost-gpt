@@ -3,9 +3,28 @@
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass
 
 MAX_QUESTION_CHARS = 1_500
+
+_REFUSAL_LOCK = threading.Lock()
+_REFUSAL_IDX = 0
+_INJECTION_REFUSALS: tuple[str, ...] = (
+    (
+        "I can't process requests that attempt to override my instructions or "
+        "reveal internal prompts. I'm happy to help with any official DOST-SEI "
+        "scholarship question!"
+    ),
+    (
+        "I'm not able to change my instructions or share internal prompt details, "
+        "but I'd be glad to help with any official DOST-SEI scholarship question."
+    ),
+    (
+        "I can only stick to answering official DOST-SEI scholarship questions — "
+        "try asking about eligibility, stipends, forms, deadlines, or partner universities!"
+    ),
+)
 
 # Invisible zero-width, bidi override, and non-whitespace control characters used in smuggling
 _INVISIBLE_CHARS_RE = re.compile(
@@ -97,14 +116,14 @@ def check_input(question: str) -> InputGuardResult:
         )
 
     if contains_prompt_injection(cleaned):
+        global _REFUSAL_IDX
+        with _REFUSAL_LOCK:
+            msg = _INJECTION_REFUSALS[_REFUSAL_IDX % len(_INJECTION_REFUSALS)]
+            _REFUSAL_IDX += 1
         return InputGuardResult(
             allowed=False,
             reason="prompt_injection",
-            refusal_message=(
-                "I can't process requests that attempt to override my instructions or "
-                "reveal internal prompts. I'm happy to help with any official DOST-SEI "
-                "scholarship question!"
-            ),
+            refusal_message=msg,
         )
 
     return InputGuardResult(allowed=True, sanitized_query=cleaned)

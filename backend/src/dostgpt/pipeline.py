@@ -313,6 +313,7 @@ def answer_question(
                 output_tokens=0,
             )
 
+    recent_replies = [m.content for m in clean_history if m.role == "assistant"]
     plan = plan_query(
         guard.sanitized_query,
         history=clean_history,
@@ -324,7 +325,11 @@ def answer_question(
     if plan.intent == "chitchat":
         return RAGResponse(
             trace_id=trace_id,
-            answer=get_chitchat_response(response_language, guard.sanitized_query),
+            answer=get_chitchat_response(
+                response_language,
+                guard.sanitized_query,
+                recent_replies=recent_replies,
+            ),
             intent="chitchat",
             abstained=False,
             blocked_reason=None,
@@ -339,7 +344,7 @@ def answer_question(
     if plan.intent == "out_of_scope":
         return RAGResponse(
             trace_id=trace_id,
-            answer=get_out_of_scope_response(response_language),
+            answer=get_out_of_scope_response(response_language, recent_replies=recent_replies),
             intent="out_of_scope",
             abstained=True,
             blocked_reason="out_of_scope",
@@ -359,7 +364,9 @@ def answer_question(
         return RAGResponse(
             trace_id=trace_id,
             answer=build_abstention_message(
-                plan.standalone_query, target_programs=plan.target_programs
+                plan.standalone_query,
+                target_programs=plan.target_programs,
+                recent_replies=recent_replies,
             ),
             intent=plan.intent,
             abstained=True,
@@ -497,6 +504,7 @@ def stream_question(
             return
 
     yield {"type": "status", "stage": "planning", "label": "Understanding your question…"}
+    recent_replies = [m.content for m in clean_history if m.role == "assistant"]
     plan = plan_query(
         guard.sanitized_query,
         history=clean_history,
@@ -507,9 +515,13 @@ def stream_question(
 
     if plan.intent in ("chitchat", "out_of_scope"):
         msg = (
-            get_chitchat_response(response_language, guard.sanitized_query)
+            get_chitchat_response(
+                response_language,
+                guard.sanitized_query,
+                recent_replies=recent_replies,
+            )
             if plan.intent == "chitchat"
-            else get_out_of_scope_response(response_language)
+            else get_out_of_scope_response(response_language, recent_replies=recent_replies)
         )
         yield {
             "type": "meta",
@@ -542,7 +554,11 @@ def stream_question(
     initial_sources = _to_source_citations(retrieval.chunks)
 
     if should_abstain(retrieval, threshold=settings.abstention_threshold):
-        msg = build_abstention_message(plan.standalone_query, target_programs=plan.target_programs)
+        msg = build_abstention_message(
+            plan.standalone_query,
+            target_programs=plan.target_programs,
+            recent_replies=recent_replies,
+        )
         yield {
             "type": "meta",
             "trace_id": trace_id,
