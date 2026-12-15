@@ -211,7 +211,7 @@ function AssistantStreamMessage({
               </button>
             )}
 
-            {finalElapsedMs !== null && (
+            {finalElapsedMs !== null && finalElapsedMs >= 100 && (
               <span className="px-1 font-mono text-[11px] tabular-nums text-slate-400/75 select-none">
                 {formatElapsed(finalElapsedMs)}
               </span>
