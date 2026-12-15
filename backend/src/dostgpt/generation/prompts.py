@@ -226,79 +226,66 @@ _HOW_ARE_YOU_BY_LANG: dict[ResponseLanguage, tuple[str, ...]] = {
 }
 
 OUT_OF_SCOPE_RESPONSE = (
-    "I'm **Aiko**, and I specialize strictly in **DOST-SEI (Department of Science and Technology "
-    "— Science Education Institute)** scholarship programs in the Philippines, so I can't help "
-    "with unrelated topics or scholarships from other agencies.\n\n"
-    "If you have a question about DOST-SEI Undergraduate, JLSS, BEST for IP, ASTHRDP, ERDT, "
-    "CBPSME, STRAND, or Foreign Graduate Scholarships, I'd be glad to help!"
+    "I'd love to chat about that, but I'm built strictly for official **DOST-SEI scholarship "
+    "programs** in the Philippines! Whenever you're ready to check eligibility, stipends, "
+    "requirements, or partner universities, I'm right here."
 )
 
 _OUT_OF_SCOPE_BY_LANG: dict[ResponseLanguage, tuple[str, ...]] = {
     "en": (
         OUT_OF_SCOPE_RESPONSE,
-        "That's outside my scope — I only answer questions grounded in official **DOST-SEI** "
-        "scholarship guidelines (Undergraduate, JLSS, BEST for IP, ASTHRDP, ERDT, CBPSME, STRAND, "
-        "and FGS). Let me know if you'd like to check anything about those programs!",
-        "I can only help with official **DOST-SEI scholarship programs** in the Philippines, so "
-        "I'll have to pass on that one. Feel free to ask about DOST-SEI eligibility, stipends, "
-        "forms, deadlines, or partner universities anytime.",
+        "That one's outside my lane — I stick strictly to official **DOST-SEI** scholarships "
+        "(Undergraduate, JLSS, BEST for IP, ASTHRDP, ERDT, CBPSME, STRAND, and FGS). Let me know "
+        "whenever you'd like to explore any of those programs!",
+        "I have to stay focused strictly on official **DOST-SEI scholarship programs**, so I'll "
+        "sit that one out! Feel free to ask anytime about eligibility, stipends, forms, deadlines, "
+        "or partner universities.",
     ),
     "taglish": (
-        "Si **Aiko** ito—naka-focus lang ako sa official **DOST-SEI (Department of Science and "
-        "Technology — Science Education Institute)** scholarship programs sa Pilipinas, kaya hindi "
-        "ako makakasagot sa ibang topics o scholarships mula sa ibang ahensya.\n\n"
-        "Kung may tanong ka tungkol sa DOST-SEI Undergraduate, JLSS, BEST for IP, ASTHRDP, ERDT, "
-        "CBPSME, STRAND, o Foreign Graduate Scholarships, tutulungan kita!",
-        "Labas na ito sa scope ko — puro official **DOST-SEI** scholarship guidelines lang ang "
-        "sinasagot ko. Sabihin mo lang kung may tanong ka tungkol sa UGS, JLSS, BEST for IP, "
-        "ASTHRDP, ERDT, CBPSME, STRAND, o FGS!",
-        "Pasensya na, para lang ako sa official **DOST-SEI scholarship programs** sa Pilipinas. "
-        "Kung tungkol sa eligibility, stipends, requirements, o partner universities ng DOST-SEI, "
-        "ready akong tumulong!",
+        "Gusto ko man makipag-kwentuhan diyan, naka-focus lang talaga ako sa official **DOST-SEI "
+        "scholarship programs** sa Pilipinas! Sabihin mo lang pag ready ka na mag-check ng "
+        "eligibility, stipends, requirements, o partner universities.",
+        "Medyo labas na ito sa lane ko — puro official **DOST-SEI** scholarships (UGS, JLSS, BEST "
+        "for IP, ASTHRDP, ERDT, CBPSME, STRAND, at FGS) lang ang sinasagot ko. Nandito lang ako "
+        "pag may tanong ka tungkol doon!",
+        "Pass muna ako diyan! Naka-tutok lang ako sa official **DOST-SEI scholarship programs**, "
+        "kaya tanungin mo lang ako anytime tungkol sa benefits, deadlines, o requirements.",
     ),
     "cebuano": (
-        "Si **Aiko** ni—naka-focus lang ko sa official **DOST-SEI (Department of Science and "
-        "Technology — Science Education Institute)** scholarship programs sa Pilipinas, mao nga "
-        "dili ko makatubag sa ubang topics o scholarships gikan sa ubang ahensya.\n\n"
-        "Kung naa kay pangutana bahin sa DOST-SEI Undergraduate, JLSS, BEST for IP, ASTHRDP, "
-        "ERDT, CBPSME, STRAND, o Foreign Graduate Scholarships, tabangan tika!",
-        "Gawas na kana sa akong scope — official **DOST-SEI** scholarship guidelines lang akong "
-        "gitubag. Pangutana lang kon bahin kini sa UGS, JLSS, BEST for IP, ASTHRDP, ERDT, "
-        "CBPSME, STRAND, o FGS!",
-        "Pasensya na, para lang gyud ko sa official **DOST-SEI scholarship programs**. Kon naa "
-        "kay pangutana bahin sa eligibility, stipends, o partner universities, andam ko motabang!",
+        "Ganahan unta ko makig-istorya ana, pero naka-focus lang gyud ko sa official **DOST-SEI "
+        "scholarship programs** sa Pilipinas! Ingna lang ko kon andam na ka mo-check sa "
+        "eligibility, stipends, requirements, o partner universities.",
+        "Gawas na kana sa akong lane — official **DOST-SEI** scholarships (UGS, JLSS, BEST for IP, "
+        "ASTHRDP, ERDT, CBPSME, STRAND, ug FGS) lang akong gitubag. Pangutana lang bisan kanus-a "
+        "kon bahin ana!",
+        "Pass lang sa ko ana! Naka-focus ko strictly sa official **DOST-SEI scholarship "
+        "programs**, so pangutana lang anytime bahin sa benefits, deadlines, o requirements.",
     ),
     "hiligaynon": (
-        "Si **Aiko** ini—naka-focus lang ako sa official **DOST-SEI (Department of Science and "
-        "Technology — Science Education Institute)** scholarship programs sa Pilipinas, gani indi "
-        "ako makasabat sa iban nga topics ukon scholarships halin sa iban nga ahensya.\n\n"
-        "Kon may pamangkot ka parte sa DOST-SEI Undergraduate, JLSS, BEST for IP, ASTHRDP, ERDT, "
-        "CBPSME, STRAND, ukon Foreign Graduate Scholarships, buligan ta ka!",
-        "Gwa na ini sa akon scope — official **DOST-SEI** scholarship guidelines lang ang akon "
-        "ginasabat. Mamangkot lang kon parte ini sa UGS, JLSS, ukon graduate programs sang DOST!",
-        "Pasensya gid, para lang ako sa official **DOST-SEI scholarship programs**. Kon may "
-        "pamangkot ka parte sa eligibility, stipends, ukon deadlines, handa ako magbulig!",
+        "Gusto ko man tani mag-istorya sina, pero naka-focus lang gid ako sa official **DOST-SEI "
+        "scholarship programs** sa Pilipinas! Hambal lang kon handa ka na mag-check sang "
+        "eligibility, stipends, requirements, ukon partner universities.",
+        "Gwa na ini sa akon lane — official **DOST-SEI** scholarships lang ang akon ginasabat. "
+        "Mamangkot lang kon parte ini sa UGS, JLSS, ukon graduate programs sang DOST!",
+        "Pass lang anay ako sina! Naka-tutok lang ako sa official **DOST-SEI scholarship "
+        "programs**, gani mamangkot lang anytime parte sa benefits, deadlines, ukon requirements.",
     ),
     "ilocano": (
-        "Siak ni **Aiko**—naka-focus-ak laeng kadagiti official **DOST-SEI (Department of Science "
-        "and Technology — Science Education Institute)** scholarship programs iti Pilipinas, isu "
-        "nga diak masungbatan dagiti sabali a topiko wenno scholarships manipud sabali nga "
-        "ahensya.\n\n"
-        "No adda saludsodmo maipapan iti DOST-SEI Undergraduate, JLSS, BEST for IP, ASTHRDP, "
-        "ERDT, CBPSME, STRAND, wenno Foreign Graduate Scholarships, naragsakak a tumulong!",
-        "Ruaren dayta iti scope-ko — dagiti official **DOST-SEI** scholarship guidelines laeng "
-        "ti sungbatak. Agdamagka laeng no maipapan iti UGS, JLSS, wenno graduate programs!",
-        "Pasensya, para laeng kadagiti official **DOST-SEI scholarship programs** daytoy a guide. "
-        "No adda saludsodmo maipapan iti eligibility, stipends, wenno partner universities, "
-        "tumulongak!",
+        "Kayatko koma ti makisarita iti dayta, ngem naka-focus-ak laeng kadagiti official "
+        "**DOST-SEI scholarship programs** iti Pilipinas! Ibagam laeng no nakasaganakan nga "
+        "ag-check iti eligibility, stipends, requirements, wenno partner universities.",
+        "Ruaren dayta iti lane-ko — dagiti official **DOST-SEI** scholarships laeng ti sungbatak. "
+        "Agdamagka laeng no maipapan iti UGS, JLSS, wenno graduate programs!",
+        "Pass pay laeng iti dayta! Naka-focus-ak laeng kadagiti official **DOST-SEI scholarship "
+        "programs**, isu nga agdamagka laeng uray kaano maipapan iti benefits wenno deadlines.",
     ),
     "other_ph": (
         OUT_OF_SCOPE_RESPONSE,
-        "That's outside my scope — I focus strictly on official **DOST-SEI** scholarship "
-        "programs in the Philippines. Ask me anytime about DOST-SEI eligibility, stipends, "
-        "forms, or partner universities!",
-        "I can only answer questions about official **DOST-SEI scholarship programs**. Let me "
-        "know if you want to check UGS, JLSS, BEST for IP, ASTHRDP, ERDT, CBPSME, STRAND, or FGS!",
+        "That one's outside my lane — I focus strictly on official **DOST-SEI** scholarship "
+        "programs in the Philippines. Ask me anytime in your preferred language about DOST-SEI "
+        "eligibility, stipends, forms, or partner universities!",
+        "I have to stay focused strictly on official **DOST-SEI scholarship programs**, so I'll "
+        "sit that one out! Let me know whenever you want to check UGS, JLSS, or graduate tracks.",
     ),
 }
 

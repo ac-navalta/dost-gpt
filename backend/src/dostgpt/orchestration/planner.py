@@ -122,6 +122,13 @@ _BACKREF_RE = re.compile(
     re.IGNORECASE,
 )
 
+_OFF_TOPIC_SIGNAL_RE = re.compile(
+    r"\b(?:put\s+off|set\s+aside|aside\s+from|take\s+a\s+break\s+from|stop\s+talking\s+about|"
+    r"not\s+about\s+scholarship|other\s+than\s+dost|ched|sm\s+foundation|megaworld|aboitiz|"
+    r"fulbright|chevening|mext|erasmus)\b",
+    re.IGNORECASE,
+)
+
 _DOST_DOMAIN_RE = re.compile(
     r"\b(?:dost|sei|scholar\w*|iskolar|stipend|allowance|tuition|gwa|ra\s*7687|ra\s*10612|eo\s*128|"
     r"merit|ugs|jlss|asthrdp|erdt|cbpsme|strand|best\s+for\s+ip|fgs|foreign\s+graduate|"
@@ -216,9 +223,9 @@ scholarships in the Philippines.
 
 Analyze the user's latest message (and conversation history if provided) and output a JSON plan:
 1. `intent`:
-   - "chitchat": greetings, thanks, farewells, asking who you are, or brief conversational
-     remarks/pauses/acknowledgments (e.g., "are you there?", "let me think", "wait lang",
-     "okay got it", "hold on") in English or any Philippine language.
+   - "chitchat": ONLY greetings, thanks, farewells, asking who you are / what you can do, or pure
+     meta-conversational pauses/acknowledgments with NO off-topic question (e.g., "are you there?",
+     "let me think", "wait lang", "okay got it", "hold on") in English or any Philippine language.
      NEVER classify "retry", "try again", or "ulit" as "chitchat".
    - "catalog": asking for an overview, list, or broad comparison of ALL DOST-SEI scholarship
      programs (e.g., "what scholarships does DOST offer?", "compare all scholarship programs").
@@ -226,8 +233,10 @@ Analyze the user's latest message (and conversation history if provided) and out
      deadlines, priority courses, partner universities, regional offices, or SEI history/policies.
    - "comparison": comparing two or three specific DOST-SEI scholarship programs OR comparing
      rules/stipends across different years.
-   - "out_of_scope": unrelated to DOST-SEI (coding help, non-DOST scholarships like CHED/SM, math
-     homework, general trivia, politics, personal advice).
+   - "out_of_scope": ANY off-topic question, preference/opinion prompt (e.g., "bananas or
+     strawberries?", favorite food/movies), joke, story, trivia, coding, math homework, politics,
+     personal advice, non-DOST scholarships (CHED/SM), OR any request to set aside / put off
+     scholarship topics — even if playful or casual.
 2. `standalone_query`: Rewrite follow-up questions to be completely self-contained (resolve "it",
    "that program", "their stipend"). If the user writes in Filipino, Taglish, Cebuano/Bisaya,
    Hiligaynon, Ilocano, or another Philippine language, translate `standalone_query` into clear
@@ -242,10 +251,11 @@ Analyze the user's latest message (and conversation history if provided) and out
 7. `response_language`: Classify ONLY the latest user message (never copy history language):
    "en" | "taglish" | "cebuano" | "hiligaynon" | "ilocano" | "other_ph". Default to "en" unless
    the latest user message clearly uses words from a Philippine language.
-8. `direct_reply`: ONLY set when `intent` is `"chitchat"` (otherwise MUST be `null`). Write a
-   natural, warm 1–2 sentence reply directly responding to what the user just said, matching
-   `response_language`. Do NOT re-introduce yourself as Aiko if conversation history already has
-   prior turns, and NEVER state any scholarship facts, amounts, deadlines, or policies."""
+8. `direct_reply`: ONLY set when `intent` is `"chitchat"` (MUST be `null` for `"out_of_scope"`
+   and all other intents). Write a natural, warm 1–2 sentence reply acknowledging the greeting,
+   thanks, farewell, or pause in `response_language`. Do NOT re-introduce yourself as Aiko if
+   conversation history already has prior turns, NEVER answer off-topic questions, and NEVER state
+   any scholarship facts, amounts, deadlines, or policies."""
 
 
 def _call_llm_planner(prompt: str) -> _LLMPlanOutput:
@@ -364,9 +374,10 @@ def plan_query(
     )
 
     # Tier 1: Zero-cost fast path for clear English lookups & explicit program comparisons
-    # (Philippine-language queries go to Tier 2 so search terms translate cleanly to English)
+    # (Philippine-language queries and scope-pivot/non-DOST mentions always go to Tier 2)
     if (
         not is_non_english
+        and not _OFF_TOPIC_SIGNAL_RE.search(cleaned)
         and (not clean_history or is_self_contained_multi_turn)
         and (not is_comparison or can_fast_compare)
         and (has_domain_signal or (explicit_program and explicit_program in VALID_PROGRAMS))
