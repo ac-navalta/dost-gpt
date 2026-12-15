@@ -1,0 +1,137 @@
+"""Tests for MRL L2 normalization, future-proof PDF rules, and incremental ingestion."""
+
+from __future__ import annotations
+
+import math
+import uuid
+from collections.abc import Iterator, Sequence
+
+import pytest
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
+
+from dostgpt.core.gemini import l2_normalize
+from dostgpt.db.models import EMBEDDING_DIM
+from dostgpt.db.session import get_engine
+from dostgpt.ingestion.pipeline import IngestionSummary, ingest_document
+from dostgpt.ingestion.schemas import ExtractedDocument
+from dostgpt.ingestion.sites import classify_pdf
+
+
+def test_l2_normalize_returns_unit_vector() -> None:
+    vec = l2_normalize([3.0, 4.0, 0.0])
+    assert vec == pytest.approx([0.6, 0.8, 0.0])
+    assert math.sqrt(sum(v * v for v in vec)) == pytest.approx(1.0)
+
+
+def test_classify_pdf_future_proof_rules() -> None:
+    assert classify_pdf(
+        "https://seibucket.science-scholarships.ph/2028_UG_Scholarship_Brochure.pdf",
+        fallback_program="scholarships_portal",
+    ) == ("ugs", "2028 Ug Scholarship Brochure")
+
+    # Blank fill-in forms (including Form E5) & qualifier lists must be skipped
+    assert (
+        classify_pdf(
+            "https://seibucket.science-scholarships.ph/2027_DOST_Form_E5.pdf",
+            fallback_program="ugs",
+        )
+        is None
+    )
+    assert (
+        classify_pdf(
+            "https://seibucket.science-scholarships.ph/Form_C_Good_Moral.pdf",
+            fallback_program="ugs",
+        )
+        is None
+    )
+    assert (
+        classify_pdf(
+            "https://seibucket.science-scholarships.ph/2027_Qualifiers_List.pdf",
+            fallback_program="ugs",
+        )
+        is None
+    )
+
+
+@pytest.fixture()
+def db_session() -> Iterator[Session]:
+    engine = get_engine()
+    try:
+        connection = engine.connect()
+    except OperationalError:
+        pytest.skip("PostgreSQL is not reachable; start Docker Compose to run DB tests.")
+
+    transaction = connection.begin()
+    session = Session(bind=connection, join_transaction_mode="create_savepoint")
+    try:
+        yield session
+    finally:
+        session.close()
+        transaction.rollback()
+        connection.close()
+
+
+def test_two_level_incremental_ingestion_reuses_unchanged_embeddings(db_session: Session) -> None:
+    embed_calls: list[list[str]] = []
+
+    def fake_embedder(texts: Sequence[str]) -> list[list[float]]:
+        embed_calls.append(list(texts))
+        return [[1.0] + [0.0] * (EMBEDDING_DIM - 1) for _ in texts]
+
+    url = f"https://ugs.science-scholarships.ph/test/{uuid.uuid4()}"
+    section_a = (
+        "## Eligibility\n"
+        + "Must be a natural-born Filipino citizen of good moral character and in good health. "
+        * 25
+    )
+    section_b_v1 = (
+        "## Financial Privileges\n"
+        + "Monthly living allowance is PHP 8,000 per month plus tuition up to PHP 40,000. " * 25
+    )
+    section_b_v2 = section_b_v1.replace("PHP 8,000", "PHP 9,000")
+
+    doc_v1 = ExtractedDocument(
+        url=url,
+        program="ugs",
+        program_name="DOST-SEI S&T Undergraduate Scholarships",
+        doc_type="page",
+        title="Undergraduate Overview",
+        academic_year="2027-2028",
+        markdown=f"{section_a}\n\n{section_b_v1}",
+    )
+
+    # Run 1: Brand-new document -> embeds all chunks
+    run1 = IngestionSummary()
+    ingest_document(db_session, doc_v1, embed_fn=fake_embedder, summary=run1)
+    assert run1.docs_new == 1
+    assert run1.docs_unchanged == 0
+    assert run1.chunks_embedded >= 2
+    assert run1.chunks_reused == 0
+    assert len(embed_calls) == 1
+
+    # Run 2: Identical content -> Level-1 doc hash short-circuit (0 embed calls!)
+    run2 = IngestionSummary()
+    ingest_document(db_session, doc_v1, embed_fn=fake_embedder, summary=run2)
+    assert run2.docs_unchanged == 1
+    assert run2.docs_new == 0
+    assert run2.docs_updated == 0
+    assert run2.chunks_embedded == 0
+    assert len(embed_calls) == 1
+
+    # Run 3: Only Section B changed within the same cycle -> Section A's embedding is reused!
+    doc_v2_same_cycle = ExtractedDocument(
+        url=url,
+        program="ugs",
+        program_name="DOST-SEI S&T Undergraduate Scholarships",
+        doc_type="page",
+        title="Undergraduate Overview",
+        academic_year="2027-2028",
+        markdown=f"{section_a}\n\n{section_b_v2}",
+    )
+    run3 = IngestionSummary()
+    ingest_document(db_session, doc_v2_same_cycle, embed_fn=fake_embedder, summary=run3)
+    assert run3.docs_updated == 1
+    assert run3.chunks_reused >= 1
+    assert run3.chunks_embedded >= 1
+    assert run3.chunks_embedded < run1.chunks_embedded

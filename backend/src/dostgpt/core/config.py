@@ -25,14 +25,30 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # --- Gemini API ---
+    # --- Gemini API (Free-Tier Quota-Aware Multi-Model Routing) ---
     google_api_key: str = ""
-    gemini_chat_model: str = "gemini-3.8-flash"
+    # Primary chat model (note: gemini-4-hydrogen is capped at 20 RPD on Free Tier;
+    # failover chain automatically routes to Flash-Lite models on 429/503 spikes).
+    gemini_chat_model: str = "gemini-4-hydrogen"
+    gemini_utility_model: str = "gemini-3.5-flash-lite"
+    gemini_fallback_models: str = (
+        "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-2.5-flash-lite"
+    )
     gemini_embed_model: str = "gemini-embedding-001"
     embedding_dimensions: int = Field(default=768, ge=128, le=3072)
+    # Bind outbound HTTP sockets to 0.0.0.0 (IPv4) to prevent Windows dual-stack WinError 10051
+    gemini_force_ipv4: bool = True
 
     # --- Database ---
     database_url: str = "postgresql+psycopg://dostgpt:dostgpt@localhost:5432/dostgpt"
+
+    # --- Retrieval & Guardrails ---
+    reranker_backend: str = "gemini"  # "gemini" | "none"
+    retrieval_dense_k: int = 25
+    retrieval_sparse_k: int = 25
+    retrieval_rrf_k: int = 60
+    retrieval_top_n: int = 6
+    abstention_threshold: float = Field(default=0.45, ge=0.0, le=1.0)
 
     # --- App / Runtime ---
     app_env: str = "development"
