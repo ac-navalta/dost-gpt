@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { BookOpen, Check, Copy, ThumbsDown, ThumbsUp } from "lucide-react";
-import { AsciiThinking } from "@/components/AsciiLogo";
+import { AsciiLoader, formatElapsed } from "@/components/AsciiLoader";
 import { MarkdownMessage } from "@/components/MarkdownMessage";
 import { useSmoothStream } from "@/hooks/useSmoothStream";
 import { toCopyableText } from "@/lib/openui/parser";
@@ -95,18 +95,30 @@ function AssistantStreamMessage({
   onPromptSelect,
 }: ChatMessageProps) {
   const [copied, setCopied] = useState(false);
+  const [finalElapsedMs, setFinalElapsedMs] = useState<number | null>(null);
   const { displayedText, isAnimating } = useSmoothStream(
     message.content,
     Boolean(message.isStreaming),
   );
 
   const hasText = displayedText.length > 0;
-  const showFooter =
-    !message.isStreaming && !isAnimating && !message.isError && hasText;
+  const isBusy = Boolean(message.isStreaming) || isAnimating;
+  const showFooter = !isBusy && !message.isError && hasText;
   const sourceCount =
     message.validCitations && message.validCitations.length > 0
       ? message.validCitations.length
       : (message.sources?.length ?? 0);
+
+  // Capture final elapsed duration the moment streaming finishes
+  useEffect(() => {
+    if (!isBusy && finalElapsedMs === null) {
+      if (typeof message.totalMs === "number" && message.totalMs > 0) {
+        setFinalElapsedMs(message.totalMs);
+      } else if (typeof message.startedAt === "number") {
+        setFinalElapsedMs(Math.max(0, Date.now() - message.startedAt));
+      }
+    }
+  }, [isBusy, finalElapsedMs, message.totalMs, message.startedAt]);
 
   async function handleCopy() {
     if (!message.content) return;
@@ -132,26 +144,35 @@ function AssistantStreamMessage({
       className="group flex flex-col items-start"
     >
       <div className="w-full max-w-full">
-        <AnimatePresence mode="wait" initial={false}>
-          {!hasText && message.isStreaming ? (
-            <motion.div key="thinking">
-              <AsciiThinking label={message.statusLabel} />
-            </motion.div>
-          ) : message.isError ? (
-            <motion.p
-              key="error"
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="text-[14.5px] leading-relaxed text-rose-600/90"
-            >
-              {displayedText}
-            </motion.p>
-          ) : (
+        {/* Claude-style pure-ASCII thinking & generating bubble with live timer */}
+        <AnimatePresence initial={false}>
+          {isBusy && !message.isError && (
+            <AsciiLoader
+              key="ascii-loader"
+              stage={message.statusStage}
+              label={message.statusLabel}
+              isWriting={hasText}
+              startedAt={message.startedAt}
+            />
+          )}
+        </AnimatePresence>
+
+        {message.isError ? (
+          <motion.p
+            key="error"
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="text-[14.5px] leading-relaxed text-rose-600/90"
+          >
+            {displayedText}
+          </motion.p>
+        ) : (
+          hasText && (
             <motion.div
               key="markdown"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ duration: 0.2 }}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
             >
               <MarkdownMessage
                 content={displayedText}
@@ -160,8 +181,8 @@ function AssistantStreamMessage({
                 onPromptSelect={onPromptSelect}
               />
             </motion.div>
-          )}
-        </AnimatePresence>
+          )
+        )}
 
         {/* Whisper-quiet utility actions revealed gently after streaming finishes */}
         {showFooter && (
@@ -169,7 +190,7 @@ function AssistantStreamMessage({
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-            className="mt-2.5 flex items-center gap-1 text-slate-400"
+            className="mt-2.5 flex items-center gap-1.5 text-slate-400"
           >
             {sourceCount > 0 && (
               <button
@@ -182,6 +203,12 @@ function AssistantStreamMessage({
                   {sourceCount} {sourceCount === 1 ? "source" : "sources"}
                 </span>
               </button>
+            )}
+
+            {finalElapsedMs !== null && (
+              <span className="px-1 font-mono text-[11px] tabular-nums text-slate-400/75 select-none">
+                {formatElapsed(finalElapsedMs)}
+              </span>
             )}
 
             <div className="flex items-center gap-0.5 opacity-60 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100">
