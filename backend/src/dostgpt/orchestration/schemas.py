@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 IntentType = Literal["chitchat", "scholarship_qa", "comparison", "catalog", "out_of_scope"]
+ResponseLanguage = Literal["en", "taglish", "cebuano", "hiligaynon", "ilocano", "other_ph"]
 
 
 class ChatMessage(BaseModel):
@@ -38,5 +39,9 @@ class QueryPlan(BaseModel):
     include_historical: bool = Field(
         default=False,
         description="True only when comparing across years or asking about historical changes.",
+    )
+    response_language: ResponseLanguage = Field(
+        default="en",
+        description="Target conversational language matching the user's latest message.",
     )
     planner_mode: Literal["fast_path", "llm_planner", "fallback"] = "fast_path"

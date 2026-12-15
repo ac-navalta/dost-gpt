@@ -84,6 +84,17 @@ export default function HomePage() {
     };
   }, []);
 
+  // Support stateless shareable ?q= links by prefilling the composer (never auto-submitting)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const raw = new URLSearchParams(window.location.search).get("q");
+    const prefill = raw ? raw.trim().slice(0, 500) : "";
+    if (prefill) {
+      setInput(prefill);
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, []);
+
   // Silent background warmup so cold-start backends wake early without UI clutter
   useEffect(() => {
     let active = true;
@@ -403,7 +414,7 @@ export default function HomePage() {
                 onScroll={handleScroll}
                 className="h-full overflow-y-auto px-4 sm:px-6 scroll-smooth-custom"
               >
-                <div className="mx-auto flex w-full max-w-[680px] flex-col gap-7 pb-14 pt-14 sm:pt-16">
+                <div className="mx-auto flex w-full max-w-[680px] flex-col gap-7 pb-20 pt-14 sm:pt-16">
                   {messages.map((msg) => (
                     <ChatMessage
                       key={msg.id}
@@ -415,6 +426,12 @@ export default function HomePage() {
                   ))}
                 </div>
               </div>
+
+              {/* Soft bottom fade so text dissolves cleanly above the composer & scroll pill */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-12 bg-gradient-to-t from-[#FBFBFD] via-[#FBFBFD]/85 to-transparent"
+              />
             </div>
           )}
 
@@ -503,7 +520,7 @@ export default function HomePage() {
                       stiffness: 380,
                       damping: 26,
                     }}
-                    className="absolute -top-12 left-1/2 -translate-x-1/2 inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-200/90 bg-white/95 text-slate-600 shadow-md backdrop-blur-md hover:text-slate-950"
+                    className="absolute -top-11 left-1/2 z-20 -translate-x-1/2 inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-200/90 bg-white/95 text-slate-600 shadow-md backdrop-blur-md hover:text-slate-950"
                     aria-label="Scroll to latest message"
                   >
                     <ArrowDown className="h-3.5 w-3.5" />
