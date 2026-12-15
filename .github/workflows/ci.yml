@@ -55,7 +55,7 @@ jobs:
         run: uv run ruff format --check .
 
       - name: Type check (mypy)
-        run: uv run mypy src tests
+        run: uv run mypy src tests evals
 
       - name: Apply Alembic migrations (verify clean DB boot)
         run: uv run alembic upgrade head
