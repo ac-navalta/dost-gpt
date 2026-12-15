@@ -4,9 +4,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 
 /**
- * Pure 7-bit ASCII 3x5 morphing starburst / mini-atom animation frames.
- * Strictly printable ASCII (0x20..0x7E) — inspired by Claude's iconic kinetic
- * starburst spinner paired with Aiko's atomic theme.
+ * Pure 7-bit ASCII 3x5 kinetic starburst / mini-atom animation frames.
+ * Strictly printable ASCII (0x20..0x7E) — bare and weightless directly on the canvas.
  */
 const STARBURST_FRAMES = [
   "  .  \n-(*)-\n  '  ",
@@ -39,12 +38,12 @@ const STAGE_VERBS: Record<string, string[]> = {
     "Crystallizing answer...",
     "Brewing a clear reply...",
     "Weaving citations...",
-    "Polishing the details...",
+    "Polishing details...",
   ],
   streaming: [
     "Writing...",
-    "Composing reply...",
-    "Drafting grounded answer...",
+    "Composing...",
+    "Drafting answer...",
     "Weaving citations...",
     "Wrapping up...",
   ],
@@ -54,7 +53,7 @@ const STAGE_VERBS: Record<string, string[]> = {
     "Noodling...",
     "Orbiting ideas...",
     "Calibrating...",
-    "Working on it...",
+    "Working...",
     "Connecting the dots...",
   ],
 };
@@ -84,10 +83,10 @@ interface AsciiLoaderProps {
 }
 
 /**
- * Claude-inspired pure-ASCII thinking & generating bubble with:
- * - Animated 3x5 pure-ASCII starburst/atom glyph
- * - Shimmering, stage-aware creative status phrases with smooth vertical roll
- * - Live ticking monospace timer (0.1s resolution)
+ * Minimal, borderless pure-ASCII waiting indicator:
+ * - Floating 3x5 pure-ASCII kinetic starburst directly on the canvas (no pill box)
+ * - Soft, understated shimmering status phrase
+ * - Quiet live monospace timer (0.1s resolution)
  */
 export function AsciiLoader({
   stage,
@@ -113,7 +112,6 @@ export function AsciiLoader({
 
   const normalizedBackendLabel = normalizeLabel(label);
 
-  // Reset cycle cleanly whenever the active stage changes
   useEffect(() => {
     setVerbTick(0);
   }, [effectiveStage, normalizedBackendLabel]);
@@ -126,7 +124,6 @@ export function AsciiLoader({
     return () => media.removeEventListener("change", onChange);
   }, []);
 
-  // Kinetic ASCII starburst cadence
   useEffect(() => {
     if (reducedMotion) return;
     const id = window.setInterval(() => {
@@ -135,7 +132,6 @@ export function AsciiLoader({
     return () => window.clearInterval(id);
   }, [reducedMotion]);
 
-  // Creative status phrase rotation (every 2.3s)
   useEffect(() => {
     const id = window.setInterval(() => {
       setVerbTick((t) => t + 1);
@@ -143,7 +139,6 @@ export function AsciiLoader({
     return () => window.clearInterval(id);
   }, [effectiveStage]);
 
-  // Live elapsed timer (100ms precision)
   useEffect(() => {
     setElapsedMs(Math.max(0, Date.now() - originTime));
     const id = window.setInterval(() => {
@@ -154,7 +149,6 @@ export function AsciiLoader({
 
   const activePhrase = useMemo(() => {
     const pool = STAGE_VERBS[effectiveStage] ?? STAGE_VERBS.default;
-    // Show backend's live stage label first (when not yet streaming text), then playfully cycle
     if (!isWriting && normalizedBackendLabel && verbTick === 0) {
       return normalizedBackendLabel;
     }
@@ -165,55 +159,48 @@ export function AsciiLoader({
   return (
     <motion.div
       layout="position"
-      initial={{ opacity: 0, y: 6, scale: 0.96, filter: "blur(4px)" }}
-      animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
+      initial={{ opacity: 0, y: 4 }}
+      animate={{ opacity: 1, y: 0 }}
       exit={{
         opacity: 0,
-        y: -4,
-        scale: 0.97,
+        y: -3,
         height: 0,
         marginBottom: 0,
         overflow: "hidden",
-        transition: { duration: 0.28, ease: [0.22, 1, 0.36, 1] },
+        transition: { duration: 0.24, ease: [0.22, 1, 0.36, 1] },
       }}
-      transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
-      className="mb-3 select-none"
+      transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+      className="mb-2.5 flex items-center gap-2 select-none"
       aria-live="polite"
     >
-      <div className="loader-bubble inline-flex items-center gap-2.5 rounded-2xl border border-slate-200/85 bg-white/90 px-3 py-1.5 shadow-[0_6px_22px_-10px_rgba(37,99,235,0.16),0_1px_2px_rgba(15,23,42,0.03)] backdrop-blur-md">
-        {/* Pure 7-bit ASCII 3x5 kinetic starburst/atom */}
-        <pre
-          aria-hidden="true"
-          className="w-[34px] shrink-0 text-center font-mono text-[8.5px] font-semibold leading-[1.05] text-blue-600"
-        >
-          {STARBURST_FRAMES[frame]}
-        </pre>
+      {/* Bare pure-ASCII kinetic starburst directly on canvas */}
+      <pre
+        aria-hidden="true"
+        className="w-[26px] shrink-0 text-center font-mono text-[7px] font-semibold leading-[1.02] text-blue-600/80"
+      >
+        {STARBURST_FRAMES[frame]}
+      </pre>
 
-        {/* Smooth vertically rolling shimmering status verb */}
-        <div className="relative flex h-[20px] min-w-[116px] items-center overflow-hidden">
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.span
-              key={activePhrase}
-              initial={{ opacity: 0, y: 7, filter: "blur(2px)" }}
-              animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-              exit={{ opacity: 0, y: -7, filter: "blur(2px)" }}
-              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-              className="shimmer-text whitespace-nowrap text-[13px] font-medium tracking-[-0.01em]"
-            >
-              {activePhrase}
-            </motion.span>
-          </AnimatePresence>
-        </div>
-
-        {/* Hairline divider + live ticking timer */}
-        <span
-          aria-hidden="true"
-          className="h-3 w-px shrink-0 bg-slate-200/90"
-        />
-        <span className="min-w-[36px] text-right font-mono text-[11.5px] font-medium tabular-nums text-slate-400">
-          {formatElapsed(elapsedMs)}
-        </span>
+      {/* Quiet, understated shimmering status verb */}
+      <div className="relative flex h-[18px] items-center overflow-hidden">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.span
+            key={activePhrase}
+            initial={{ opacity: 0, y: 5 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -5 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            className="shimmer-text-subtle whitespace-nowrap text-[12.5px] font-normal tracking-[-0.005em]"
+          >
+            {activePhrase}
+          </motion.span>
+        </AnimatePresence>
       </div>
+
+      {/* Whisper-quiet live timer */}
+      <span className="font-mono text-[11px] font-normal tabular-nums text-slate-400/70">
+        {formatElapsed(elapsedMs)}
+      </span>
     </motion.div>
   );
 }

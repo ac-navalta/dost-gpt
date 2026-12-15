@@ -54,22 +54,10 @@
 
 @keyframes text-shimmer {
   0% {
-    background-position: 120% 0;
+    background-position: 130% 0;
   }
   100% {
-    background-position: -120% 0;
-  }
-}
-
-@keyframes loader-glow {
-  0%,
-  100% {
-    border-color: rgba(226, 232, 240, 0.9);
-    box-shadow: 0 6px 22px -10px rgba(37, 99, 235, 0.14), 0 1px 2px rgba(15, 23, 42, 0.03);
-  }
-  50% {
-    border-color: rgba(147, 197, 253, 0.85);
-    box-shadow: 0 8px 26px -10px rgba(37, 99, 235, 0.24), 0 1px 2px rgba(15, 23, 42, 0.03);
+    background-position: -130% 0;
   }
 }
 
@@ -91,24 +79,20 @@
   animation: stream-orb-breathe 1.35s ease-in-out infinite;
 }
 
-.shimmer-text {
+.shimmer-text-subtle {
   background: linear-gradient(
     90deg,
-    #64748b 0%,
-    #64748b 34%,
-    #2563eb 50%,
-    #64748b 66%,
-    #64748b 100%
+    #94a3b8 0%,
+    #94a3b8 36%,
+    #475569 50%,
+    #94a3b8 64%,
+    #94a3b8 100%
   );
   background-size: 240% 100%;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: text-shimmer 2.35s linear infinite;
-}
-
-.loader-bubble {
-  animation: loader-glow 2.4s ease-in-out infinite;
+  animation: text-shimmer 2.8s linear infinite;
 }
 
 /* Whisper-thin minimal scrollbar */
@@ -137,19 +121,18 @@
 @media (prefers-reduced-motion: reduce) {
   .stream-token,
   .stream-block,
-  .stream-orb,
-  .loader-bubble {
+  .stream-orb {
     animation: none !important;
     filter: none !important;
     transform: none !important;
     opacity: 1 !important;
   }
 
-  .shimmer-text {
+  .shimmer-text-subtle {
     animation: none !important;
     background: none !important;
     -webkit-background-clip: initial !important;
     background-clip: initial !important;
-    color: #64748b !important;
+    color: #94a3b8 !important;
   }
 }
