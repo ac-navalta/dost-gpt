@@ -28,7 +28,7 @@ from dostgpt.guardrails.output_guard import (
 )
 from dostgpt.orchestration.cache import TTLCache
 from dostgpt.orchestration.memory import sanitize_history
-from dostgpt.orchestration.planner import detect_response_language, plan_query
+from dostgpt.orchestration.planner import plan_query
 from dostgpt.orchestration.schemas import ChatMessage, QueryPlan
 from dostgpt.retrieval.fusion import deduplicate_near_duplicates, reciprocal_rank_fusion
 from dostgpt.retrieval.reranker import PassthroughReranker
@@ -312,13 +312,13 @@ def answer_question(
                 output_tokens=0,
             )
 
-    response_language = detect_response_language(guard.sanitized_query)
     plan = plan_query(
         guard.sanitized_query,
         history=clean_history,
         explicit_program=explicit_program,
         use_llm=use_llm_planner,
     )
+    response_language = plan.response_language
 
     if plan.intent == "chitchat":
         return RAGResponse(
@@ -378,6 +378,8 @@ def answer_question(
     system_instruction = build_system_instruction(
         retrieval.chunks,
         response_language=response_language,
+        intent=plan.intent,
+        query=plan.standalone_query,
     )
     gen = generate_answer(
         system_instruction=system_instruction,
@@ -493,13 +495,13 @@ def stream_question(
             return
 
     yield {"type": "status", "stage": "planning", "label": "Understanding your question…"}
-    response_language = detect_response_language(guard.sanitized_query)
     plan = plan_query(
         guard.sanitized_query,
         history=clean_history,
         explicit_program=explicit_program,
         use_llm=use_llm_planner,
     )
+    response_language = plan.response_language
 
     if plan.intent in ("chitchat", "out_of_scope"):
         msg = (
@@ -587,6 +589,8 @@ def stream_question(
     system_instruction = build_system_instruction(
         retrieval.chunks,
         response_language=response_language,
+        intent=plan.intent,
+        query=plan.standalone_query,
     )
     parts: list[str] = []
     prompt_tokens = 0
