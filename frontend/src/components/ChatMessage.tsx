@@ -271,23 +271,24 @@ function AssistantStreamMessage({
 }: ChatMessageProps) {
   const [copied, setCopied] = useState(false);
   const [finalElapsedMs, setFinalElapsedMs] = useState<number | null>(null);
+  const isGenerating = Boolean(message.isStreaming);
   const { displayedText, isAnimating } = useSmoothStream(
     message.content,
-    Boolean(message.isStreaming),
+    isGenerating,
+    Boolean(message.isError),
   );
 
   const hasText = displayedText.length > 0;
-  const isBusy = Boolean(message.isStreaming) || isAnimating;
-  const isStoppedEmpty = !isBusy && !message.isError && !hasText;
-  const showFooter = !isBusy && !message.isError && hasText;
+  const isStoppedEmpty = !isGenerating && !isAnimating && !message.isError && !hasText;
+  const showFooter = !isGenerating && !isAnimating && !message.isError && hasText;
   const sourceCount =
     message.validCitations && message.validCitations.length > 0
       ? message.validCitations.length
       : (message.sources?.length ?? 0);
 
-  // Capture final elapsed duration the moment streaming finishes
+  // Capture generation elapsed duration the moment the model finishes generating
   useEffect(() => {
-    if (isBusy) {
+    if (isGenerating) {
       setFinalElapsedMs(null);
       return;
     }
@@ -298,7 +299,7 @@ function AssistantStreamMessage({
         setFinalElapsedMs(Math.max(0, Date.now() - message.startedAt));
       }
     }
-  }, [isBusy, finalElapsedMs, message.totalMs, message.startedAt]);
+  }, [isGenerating, finalElapsedMs, message.totalMs, message.startedAt]);
 
   async function handleCopy() {
     if (!message.content) return;
@@ -324,14 +325,14 @@ function AssistantStreamMessage({
       className="group flex flex-col items-start"
     >
       <div className="w-full max-w-full">
-        {/* Claude-style pure-ASCII thinking & generating bubble with live timer */}
+        {/* Bare pure-ASCII waiting indicator while the model thinks & generates */}
         <AnimatePresence initial={false}>
-          {isBusy && !message.isError && (
+          {isGenerating && !message.isError && (
             <AsciiLoader
               key="ascii-loader"
               stage={message.statusStage}
               label={message.statusLabel}
-              isWriting={hasText}
+              isWriting={message.content.length > 0}
               startedAt={message.startedAt}
             />
           )}

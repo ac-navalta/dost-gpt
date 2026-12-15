@@ -15,15 +15,17 @@
   }
 }
 
-/* Fluid per-word reveal animation during assistant streaming */
+/* Fluid per-token reveal animation during post-generation wave reveal */
 @keyframes stream-word-in {
   0% {
     opacity: 0;
-    filter: blur(3.5px);
+    filter: blur(4px);
+    transform: translateY(4px);
   }
   100% {
     opacity: 1;
     filter: blur(0px);
+    transform: translateY(0);
   }
 }
 
@@ -86,8 +88,8 @@
 }
 
 .stream-token {
-  display: inline;
-  animation: stream-word-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  display: inline-block;
+  animation: stream-word-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .stream-block {
