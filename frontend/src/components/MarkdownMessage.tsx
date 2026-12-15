@@ -238,7 +238,7 @@ export function MarkdownMessage({
           <button
             type="button"
             onClick={() => onCitationClick?.(num)}
-            className="mx-0.5 inline-flex h-[18px] min-w-[18px] -translate-y-[1px] items-center justify-center rounded-full bg-blue-600/[0.08] px-1.5 font-mono text-[10.5px] font-medium text-blue-700 transition-all duration-200 hover:bg-blue-600 hover:text-white hover:scale-105 active:scale-95 align-baseline"
+            className="ml-1 inline-flex h-[18px] min-w-[18px] -translate-y-[1px] items-center justify-center rounded-full bg-blue-600/[0.08] px-1.5 font-mono text-[10.5px] font-medium text-blue-700 transition-all duration-200 hover:bg-blue-600 hover:text-white hover:scale-105 active:scale-95 align-baseline"
             title={`Inspect official source [${num}]`}
           >
             {num}
@@ -297,7 +297,7 @@ export function MarkdownMessage({
 
         const normalized = normalizeDisplayMarkdown(seg.content);
         const withCitationLinks = normalized.replace(
-          /\[(\d+)\](?!\()/g,
+          /[ \t]*\[(\d+)\](?!\()/g,
           "[[$1]](cite:$1)",
         );
 
