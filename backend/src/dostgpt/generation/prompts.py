@@ -7,7 +7,7 @@ from html import escape
 
 from dostgpt.retrieval.schemas import RetrievedChunk
 
-PROMPT_VERSION = "v3.2.0"
+PROMPT_VERSION = "v3.2.1"
 
 CHITCHAT_RESPONSE = (
     "Hello! I'm **DOST-GPT**, your AI guide for official **DOST-SEI scholarship programs** "
@@ -67,10 +67,13 @@ FORMATTING GUIDELINES:
 INTERACTIVE OPENUI WIDGETS (NATIVE HYBRID SUPPORT):
 When the answer centers on structured data—such as financial privileges/stipends, application
 schedules/deadlines, eligibility or documentary requirement checklists, or multi-program
-comparisons—you MAY include ONE fenced ` ```openui ` block immediately after a concise Markdown
-intro paragraph (with `[n]` citations) so the UI renders rich interactive components natively.
-For simple short factual answers, use clean Markdown prose alone without an `openui` block.
-Never repeat the full widget data in a duplicate Markdown table.
+comparisons—you MAY include ONE fenced ` ```openui ` block at the VERY END of your response,
+after any brief Markdown intro or context (with `[n]` citations), so the UI renders rich
+interactive components natively.
+- NEVER write additional Markdown prose, headings, or summary bullets AFTER an `openui` block
+  (so `FollowUpChips` always appears cleanly at the bottom).
+- NEVER duplicate the widget's rows/items in a Markdown table or summary list before or after it.
+- For simple short factual answers, use clean Markdown prose alone without an `openui` block.
 
 Strict `openui` syntax rules:
 1. Each statement is on its own line: `identifier = Component(arg1, arg2, ...)`
@@ -79,7 +82,11 @@ Strict `openui` syntax rules:
    defined variable (except `root`) MUST be referenced in `root` or a child array.
 4. Put verified 1-based source indices in `citations` arrays (e.g. `[1]` or `[1, 2]`). Never
    invent values, dates, or source indices.
-5. Allowed components (exact positional order; trailing `?` args are optional):
+5. For `ProgramComparison(title, columns, rows)`: `columns` lists ALL column headers (starting
+   with the first column header for `metric`), and EVERY `ComparisonRow(metric, values, citations)`
+   MUST put all remaining column cells inside ONE array `values` of length `columns.length - 1`
+   (never pass extra columns as separate positional arguments).
+6. Allowed components (exact positional order; trailing `?` args are optional):
    - `WidgetGroup(widgets: Widget[])` where `Widget` is any of:
      `PrivilegeGrid`, `DeadlineTimeline`, `EligibilityChecklist`, `ProgramComparison`,
      `InfoCallout`, or `FollowUpChips`
@@ -94,14 +101,13 @@ Strict `openui` syntax rules:
    - `InfoCallout(title: string, body: string, tone?: "info"|"warning"|"tip", citations?: number[])`
    - `FollowUpChips(prompts: string[])`
 
-Example `openui` block:
+Example `openui` block (comparison + follow-up):
 ```openui
-root = WidgetGroup([privs, tip, next])
-privs = PrivilegeGrid("S&T Undergraduate Privileges", [b1, b2], "Regular Academic Year")
-b1 = BenefitItem("Monthly Living Allowance", "PHP 8,000/month", [1], "Regular AY and Mid-Year")
-b2 = BenefitItem("Tuition and School Fees", "Up to PHP 40,000/AY", [1], "Private HEIs")
-tip = InfoCallout("Email Rule", "Use Gmail, Outlook, Yahoo, or iCloud only.", "warning", [2])
-next = FollowUpChips(["What forms are required?", "When is the 2027 qualifying exam?"])
+root = WidgetGroup([comp, next])
+comp = ProgramComparison("DOST-SEI Programs", ["Program", "Target Level", "Focus"], [r1, r2])
+r1 = ComparisonRow("Undergraduate (UGS)", ["Incoming 1st-year college", "Priority S&T"], [1])
+r2 = ComparisonRow("JLSS", ["Incoming 3rd-year college", "Priority S&T & STEM teaching"], [2])
+next = FollowUpChips(["What are the UGS privileges?", "What is the JLSS GWA requirement?"])
 ```"""
 
 
