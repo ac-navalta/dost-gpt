@@ -418,3 +418,30 @@ def test_tier2_ignores_direct_reply_on_factual_intents() -> None:
         assert plan.direct_reply is None
     finally:
         mp.undo()
+
+
+def test_tier2_drops_direct_reply_on_out_of_scope_queries() -> None:
+    import pytest
+
+    import dostgpt.orchestration.planner as planner_mod
+
+    mp = pytest.MonkeyPatch()
+
+    def _fake_llm_planner(_prompt: str) -> planner_mod._LLMPlanOutput:
+        return planner_mod._LLMPlanOutput(
+            intent="out_of_scope",
+            standalone_query="bananas or strawberries preference",
+            response_language="en",
+            direct_reply="Strawberries are great!",
+        )
+
+    mp.setattr(planner_mod, "_call_llm_planner", _fake_llm_planner)
+    try:
+        plan = plan_query(
+            "Let's put off scholarship questions. Which would you prefer, bananas or strawberries?",
+            use_llm=True,
+        )
+        assert plan.intent == "out_of_scope"
+        assert plan.direct_reply is None
+    finally:
+        mp.undo()
