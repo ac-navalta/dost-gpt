@@ -4,6 +4,7 @@ import type {
   HealthResponse,
   ProgramInfo,
   StreamEvent,
+  TelemetrySummaryResponse,
 } from "./types";
 
 const API_BASE = (
@@ -28,6 +29,14 @@ export async function fetchCorpusStatus(): Promise<CorpusStatusResponse> {
   });
   if (!res.ok) throw new Error(`Corpus status fetch failed (${res.status})`);
   return (await res.json()) as CorpusStatusResponse;
+}
+
+export async function fetchTelemetrySummary(): Promise<TelemetrySummaryResponse> {
+  const res = await fetch(`${API_BASE}/api/v1/telemetry/summary`, {
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`Telemetry summary fetch failed (${res.status})`);
+  return (await res.json()) as TelemetrySummaryResponse;
 }
 
 export async function sendFeedback(
