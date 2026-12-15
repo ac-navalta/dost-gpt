@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
-from typing import Literal
 
 from google.genai import types
 from pydantic import BaseModel, Field
@@ -14,7 +13,7 @@ from dostgpt.core.config import get_settings
 from dostgpt.core.gemini import generate_with_fallback
 from dostgpt.ingestion.sites import PROGRAM_NAMES
 from dostgpt.orchestration.memory import format_planner_history, sanitize_history
-from dostgpt.orchestration.schemas import ChatMessage, IntentType, QueryPlan
+from dostgpt.orchestration.schemas import ChatMessage, IntentType, QueryPlan, ResponseLanguage
 
 logger = logging.getLogger(__name__)
 
@@ -22,10 +21,15 @@ VALID_PROGRAMS: frozenset[str] = frozenset(PROGRAM_NAMES.keys())
 
 _CHITCHAT_PHRASE = (
     r"(?:(?:hi+|hello+|hey+)(?:\s+there)?|good\s+(?:morning|afternoon|evening)|"
-    r"magandang\s+(?:umaga|hapon|gabi)|k[au]musta(?:\s+ka)?|"
-    r"thanks?(?:\s+you)?|thank\s+you(?:\s+so\s+much)?|(?:maraming\s+)?salamat|ty|bye|goodbye|"
-    r"paalam|how\s+are\s+you|who\s+are\s+you|sino\s+ka|what\s+can\s+you\s+do)"
-    r"(?:\s+(?:po|ho|aiko))*"
+    r"magandang\s+(?:umaga|hapon|gabi)|k[au]musta(?:\s+(?:ka|na))?|"
+    r"maayong\s+(?:buntag|hapon|gabii|aga)|naimbag\s+a\s+(?:bigat|malem|rabii)|"
+    r"marhay\s+na\s+(?:aga|hapon|banggi)|maupay\s+nga\s+(?:aga|kulop|gab-i)|"
+    r"mayap\s+a\s+(?:abak|gatpanapun|bengi)|"
+    r"thanks?(?:\s+you)?|thank\s+you(?:\s+so\s+much)?|(?:maraming\s+)?salamat|"
+    r"daghang\s+salamat|madamo\s+(?:gid\s+)?nga\s+salamat|agyamanak(?:\s+unay)?|"
+    r"dios\s+mabalos|dakal\s+a\s+salamat|ty|bye|goodbye|"
+    r"paalam|how\s+are\s+you|who\s+are\s+you|sino\s+ka|kinsa\s+ka|sin-o\s+ka|what\s+can\s+you\s+do)"
+    r"(?:\s+(?:po|ho|gid|man|aiko))*"
 )
 _CHITCHAT_RE = re.compile(
     rf"^\s*{_CHITCHAT_PHRASE}(?:[\s,!?.]+{_CHITCHAT_PHRASE})*[\s!?.]*$",
@@ -43,11 +47,35 @@ _CATALOG_RE = re.compile(
     r"(?:the\s+)?(?:dost(?:-sei)?\s+)?scholarship(?:\s+programs?|s)?\b|"
     r"\bwhat\s+scholarships?\s+(?:does|do)\s+dost(?:-sei)?\s+offer\b|"
     r"\bcompare\s+(?:and\s+differentiate\s+)?all\s+(?:the\s+)?(?:dost(?:-sei)?\s+)?scholarship|"
-    r"\b(?:ano-ano|anu-ano|lahat\s+ng)\s+(?:ang\s+)?(?:mga\s+)?(?:dost(?:-sei)?\s+)?scholarship)",
+    r"\b(?:ano-ano|anu-ano|lahat\s+ng|unsa(?:\s+ang)?|ania\s+dagiti)\s+(?:ang\s+)?(?:mga\s+)?"
+    r"(?:dost(?:-sei)?\s+)?scholarship)",
     re.IGNORECASE,
 )
 
-ResponseLanguage = Literal["en", "taglish"]
+_CEBUANO_RE = re.compile(
+    r"(?:\b(?:unsa|unsaon|kanus-a|kinsa|ngano|pila|mahimo|daghang|maayong\s+(?:buntag|gabii)|"
+    r"kinahanglan|dili|walay|palihug|palihog|iskolarsyip)\b|"
+    r"\b(?:asa\s+man|naa\s+ba|pwede\s+ba\s+ko|puwede\s+ba\s+ko)\b)",
+    re.IGNORECASE,
+)
+
+_HILIGAYNON_RE = re.compile(
+    r"(?:\b(?:diin|san-o|tagpila|sin-o|ngaa|indi|gid|kinahanglanon|madamo|"
+    r"maayong\s+aga)\b|\b(?:may\s+ara|wala\s+sang)\b)",
+    re.IGNORECASE,
+)
+
+_ILOCANO_RE = re.compile(
+    r"(?:\b(?:kasano|ania|sadino|kaano|apay|agyamanak|mabalin|masapul|dagiti|"
+    r"naimbag\s+a\s+(?:bigat|malem|rabii))\b|\b(?:sino\s+ti|saan\s+a|mano\s+ti)\b)",
+    re.IGNORECASE,
+)
+
+_OTHER_PH_RE = re.compile(
+    r"(?:\b(?:marhay|mabalos|maupay|mayap|nuarin|dakal\s+a\s+salamat|nanu)\b|"
+    r"\b(?:pira\s+an|hain\s+an|sain\s+an)\b)",
+    re.IGNORECASE,
+)
 
 _TAGLISH_RE = re.compile(
     r"(?:\b(?:magkano|pwede|puwede|paano|pano|kailan|kelan|ano-ano|anu-ano|ano|bakit|saan|"
@@ -63,8 +91,18 @@ _TAGLISH_RE = re.compile(
 
 
 def detect_response_language(text: str) -> ResponseLanguage:
-    """Detect whether the latest user message should be answered in English or Taglish."""
-    return "taglish" if _TAGLISH_RE.search(text) else "en"
+    """Detect whether the latest user message is English or a Philippine language."""
+    if _HILIGAYNON_RE.search(text):
+        return "hiligaynon"
+    if _CEBUANO_RE.search(text):
+        return "cebuano"
+    if _ILOCANO_RE.search(text):
+        return "ilocano"
+    if _OTHER_PH_RE.search(text):
+        return "other_ph"
+    if _TAGLISH_RE.search(text):
+        return "taglish"
+    return "en"
 
 
 _HISTORICAL_RE = re.compile(
@@ -168,6 +206,7 @@ class _LLMPlanOutput(BaseModel):
     target_programs: list[str] = Field(default_factory=list)
     academic_year: str | None = None
     include_historical: bool = False
+    response_language: ResponseLanguage = "en"
 
 
 _PLANNER_SYSTEM_PROMPT = """You are the query planner for Aiko (DOST-GPT), an official assistant
@@ -176,7 +215,8 @@ scholarships in the Philippines.
 
 Analyze the user's latest message (and conversation history if provided) and output a JSON plan:
 1. `intent`:
-   - "chitchat": greetings, thanks, farewells, asking who you are (English, Filipino, or Taglish).
+   - "chitchat": greetings, thanks, farewells, asking who you are (English or any Philippine
+     language such as Taglish, Cebuano/Bisaya, Hiligaynon, Ilocano, Bikol, Waray, Kapampangan).
    - "catalog": asking for an overview, list, or broad comparison of ALL DOST-SEI scholarship
      programs (e.g., "what scholarships does DOST offer?", "compare all scholarship programs").
    - "scholarship_qa": factual question about DOST-SEI scholarships, eligibility, stipends, forms,
@@ -186,15 +226,19 @@ Analyze the user's latest message (and conversation history if provided) and out
    - "out_of_scope": unrelated to DOST-SEI (coding help, non-DOST scholarships like CHED/SM, math
      homework, general trivia, politics, personal advice).
 2. `standalone_query`: Rewrite follow-up questions to be completely self-contained (resolve "it",
-   "that program", "their stipend"). If the user writes in Filipino or Taglish, translate
-   `standalone_query` into clear English search keywords so English document retrieval succeeds.
+   "that program", "their stipend"). If the user writes in Filipino, Taglish, Cebuano/Bisaya,
+   Hiligaynon, Ilocano, or another Philippine language, translate `standalone_query` into clear
+   English search keywords so English document retrieval succeeds.
 3. `sub_queries`: For "comparison", emit 2–3 focused English search queries (one per program/year).
    For single lookups or "catalog", leave empty `[]`.
 4. `target_programs`: Choose only from valid keys:
    ["ugs", "jlss", "best_ip", "asthrdp", "erdt", "cbpsme", "strand", "fgs", "sei",
    "scholarships_portal"]. Leave `[]` if general, "catalog", or ambiguous.
 5. `academic_year`: Only set if user explicitly mentions a year/cycle (e.g., "2026", "2027-2028").
-6. `include_historical`: Set true ONLY if comparing past vs. current years or asking history."""
+6. `include_historical`: Set true ONLY if comparing past vs. current years or asking history.
+7. `response_language`: Classify ONLY the latest user message (never copy history language):
+   "en" | "taglish" | "cebuano" | "hiligaynon" | "ilocano" | "other_ph". Default to "en" unless
+   the latest user message clearly uses words from a Philippine language."""
 
 
 def _call_llm_planner(prompt: str) -> _LLMPlanOutput:
@@ -250,6 +294,7 @@ def _deterministic_plan(
         target_programs=programs,
         academic_year=academic_year,
         include_historical=include_historical,
+        response_language=detect_response_language(question),
         planner_mode="fallback" if mode == "fallback" else "fast_path",
     )
 
@@ -263,6 +308,7 @@ def plan_query(
 ) -> QueryPlan:
     """Route and plan a user query using zero-cost fast paths before calling Gemini."""
     cleaned = question.strip()
+    detected_language = detect_response_language(cleaned)
 
     # Tier 0: Zero-cost chitchat detection
     if _CHITCHAT_RE.match(cleaned):
@@ -270,6 +316,7 @@ def plan_query(
             intent="chitchat",
             standalone_query=cleaned,
             target_programs=[explicit_program] if explicit_program in VALID_PROGRAMS else [],
+            response_language=detected_language,
             planner_mode="fast_path",
         )
 
@@ -277,7 +324,7 @@ def plan_query(
     clean_history = sanitize_history(history)
     detected_programs = detect_programs(cleaned)
     has_domain_signal = bool(_DOST_DOMAIN_RE.search(cleaned)) or bool(detected_programs)
-    is_taglish = detect_response_language(cleaned) == "taglish"
+    is_non_english = detected_language != "en"
     _year, include_historical = detect_temporal_scope(cleaned)
 
     # Tier 0.5: Zero-cost broad catalog overview ("compare all scholarship programs")
@@ -293,6 +340,7 @@ def plan_query(
             target_programs=[],
             academic_year=_year,
             include_historical=False,
+            response_language=detected_language,
             planner_mode="fast_path",
         )
 
@@ -309,9 +357,9 @@ def plan_query(
     )
 
     # Tier 1: Zero-cost fast path for clear English lookups & explicit program comparisons
-    # (Taglish queries go to Tier 2 when LLM planner is enabled so search terms translate cleanly)
+    # (Philippine-language queries go to Tier 2 so search terms translate cleanly to English)
     if (
-        not is_taglish
+        not is_non_english
         and (not clean_history or is_self_contained_multi_turn)
         and (not is_comparison or can_fast_compare)
         and (has_domain_signal or (explicit_program and explicit_program in VALID_PROGRAMS))
@@ -351,6 +399,9 @@ def plan_query(
         valid_progs = [p for p in llm_out.target_programs if p in VALID_PROGRAMS]
         if explicit_program in VALID_PROGRAMS and explicit_program not in valid_progs:
             valid_progs.insert(0, explicit_program)
+        final_language: ResponseLanguage = (
+            llm_out.response_language if llm_out.response_language != "en" else detected_language
+        )
         return QueryPlan(
             intent=llm_out.intent,
             standalone_query=llm_out.standalone_query.strip(),
@@ -358,6 +409,7 @@ def plan_query(
             target_programs=valid_progs,
             academic_year=llm_out.academic_year,
             include_historical=llm_out.include_historical,
+            response_language=final_language,
             planner_mode="llm_planner",
         )
     except Exception as exc:
