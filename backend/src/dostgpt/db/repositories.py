@@ -11,11 +11,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
-from dostgpt.db.models import Chunk, Document, DocumentVersion
+from dostgpt.db.models import ChatTrace, Chunk, Document, DocumentVersion, IngestionRun
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,3 +166,97 @@ class CorpusRepository:
         )
         self.session.flush()
         return new_version, True
+
+
+class TraceRepository:
+    """Data-access layer for LLMOps request traces, user feedback, and corpus stats."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def log_trace(
+        self,
+        *,
+        trace_id: uuid.UUID,
+        session_id: str | None,
+        redacted_query: str,
+        resolved_query: str,
+        intent: str,
+        abstained: bool,
+        blocked_reason: str | None,
+        model: str,
+        prompt_version: str,
+        target_programs: Sequence[str],
+        academic_year: str | None,
+        top_relevance_score: float,
+        valid_citation_count: int,
+        invalid_citation_count: int,
+        retrieval_ms: float,
+        total_ms: float,
+        prompt_tokens: int,
+        output_tokens: int,
+    ) -> ChatTrace:
+        trace = ChatTrace(
+            id=trace_id,
+            session_id=session_id,
+            redacted_query=redacted_query,
+            resolved_query=resolved_query,
+            intent=intent,
+            abstained=abstained,
+            blocked_reason=blocked_reason,
+            model=model,
+            prompt_version=prompt_version,
+            target_programs=",".join(target_programs),
+            academic_year=academic_year,
+            top_relevance_score=top_relevance_score,
+            valid_citation_count=valid_citation_count,
+            invalid_citation_count=invalid_citation_count,
+            retrieval_ms=retrieval_ms,
+            total_ms=total_ms,
+            prompt_tokens=prompt_tokens,
+            output_tokens=output_tokens,
+        )
+        self.session.add(trace)
+        self.session.flush()
+        return trace
+
+    def set_feedback(self, trace_id: uuid.UUID, feedback: int) -> bool:
+        """Record user thumbs-up (+1) or thumbs-down (-1) on an existing trace."""
+        row = self.session.get(ChatTrace, trace_id)
+        if row is None:
+            return False
+        row.user_feedback = feedback
+        self.session.flush()
+        return True
+
+    def corpus_status(self) -> dict[str, object]:
+        """Return active document/chunk counts and latest ingestion run summary."""
+        active_docs = (
+            self.session.scalar(
+                select(func.count(DocumentVersion.id)).where(DocumentVersion.is_current.is_(True))
+            )
+            or 0
+        )
+        total_versions = self.session.scalar(select(func.count(DocumentVersion.id))) or 0
+        active_chunks = (
+            self.session.scalar(
+                select(func.count(Chunk.id))
+                .join(DocumentVersion, Chunk.document_version_id == DocumentVersion.id)
+                .where(DocumentVersion.is_current.is_(True))
+            )
+            or 0
+        )
+        latest_run = self.session.scalar(
+            select(IngestionRun).order_by(IngestionRun.started_at.desc()).limit(1)
+        )
+        return {
+            "active_documents": int(active_docs),
+            "total_versions": int(total_versions),
+            "active_chunks": int(active_chunks),
+            "last_ingestion_at": (
+                latest_run.finished_at.isoformat()
+                if latest_run and latest_run.finished_at
+                else None
+            ),
+            "last_ingestion_status": latest_run.status if latest_run else None,
+        }

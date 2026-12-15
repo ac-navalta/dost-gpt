@@ -150,3 +150,32 @@ class IngestionRun(Base):
     chunks_embedded: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     chunks_reused: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ChatTrace(Base):
+    """LLMOps observability log capturing per-request latency, citations, tokens, and feedback."""
+
+    __tablename__ = "chat_traces"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+    session_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    redacted_query: Mapped[str] = mapped_column(Text, nullable=False)
+    resolved_query: Mapped[str] = mapped_column(Text, nullable=False)
+    intent: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    abstained: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    blocked_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    model: Mapped[str] = mapped_column(String(64), nullable=False)
+    prompt_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    target_programs: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    academic_year: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    top_relevance_score: Mapped[float] = mapped_column(nullable=False, default=0.0)
+    valid_citation_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    invalid_citation_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    retrieval_ms: Mapped[float] = mapped_column(nullable=False, default=0.0)
+    total_ms: Mapped[float] = mapped_column(nullable=False, default=0.0)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    user_feedback: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 1=up, -1=down
