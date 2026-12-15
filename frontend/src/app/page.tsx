@@ -397,6 +397,7 @@ export default function HomePage() {
                       message={msg}
                       onOpenSources={openSourcesForMessage}
                       onFeedback={handleFeedback}
+                      onPromptSelect={(prompt) => void handleSubmit(prompt)}
                     />
                   ))}
                 </div>

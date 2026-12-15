@@ -3,11 +3,14 @@
 import React from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { OpenUIBlock } from "@/components/OpenUIBlock";
+import { splitHybridContent } from "@/lib/openui/parser";
 
 interface MarkdownMessageProps {
   content: string;
   isStreaming?: boolean;
   onCitationClick?: (index: number) => void;
+  onPromptSelect?: (prompt: string) => void;
 }
 
 const LINE_BREAK_SENTINEL = "\u2028";
@@ -139,155 +142,177 @@ export function MarkdownMessage({
   content,
   isStreaming = false,
   onCitationClick,
+  onPromptSelect,
 }: MarkdownMessageProps) {
-  const normalized = normalizeDisplayMarkdown(content);
-  const withCitationLinks = normalized.replace(
-    /\[(\d+)\](?!\()/g,
-    "[[$1]](cite:$1)",
-  );
-
+  const segments = splitHybridContent(content, isStreaming);
   const blockAnim = isStreaming ? "stream-block" : "";
+
+  const markdownComponents: React.ComponentProps<typeof ReactMarkdown>["components"] = {
+    h1: ({ children }) => (
+      <h1
+        className={`mt-5 mb-2 text-lg font-semibold tracking-tight text-slate-950 ${blockAnim}`}
+      >
+        {animateStreamNode(children, isStreaming)}
+      </h1>
+    ),
+    h2: ({ children }) => (
+      <h2
+        className={`mt-5 mb-1.5 text-[16px] font-semibold tracking-tight text-slate-950 ${blockAnim}`}
+      >
+        {animateStreamNode(children, isStreaming)}
+      </h2>
+    ),
+    h3: ({ children }) => (
+      <h3
+        className={`mt-4 mb-1 text-[15px] font-semibold tracking-tight text-slate-900 ${blockAnim}`}
+      >
+        {animateStreamNode(children, isStreaming)}
+      </h3>
+    ),
+    p: ({ children }) => (
+      <p className={`leading-[1.72] ${blockAnim}`}>
+        {animateStreamNode(children, isStreaming)}
+      </p>
+    ),
+    ul: ({ children }) => (
+      <ul className={`list-disc space-y-1.5 pl-5 marker:text-slate-300 ${blockAnim}`}>
+        {children}
+      </ul>
+    ),
+    ol: ({ children }) => (
+      <ol className={`list-decimal space-y-1.5 pl-5 marker:text-slate-400 ${blockAnim}`}>
+        {children}
+      </ol>
+    ),
+    li: ({ children }) => (
+      <li className={`leading-[1.7] pl-0.5 ${blockAnim}`}>
+        {animateStreamNode(children, isStreaming)}
+      </li>
+    ),
+    strong: ({ children }) => (
+      <strong className="font-semibold text-slate-950">
+        {animateStreamNode(children, isStreaming)}
+      </strong>
+    ),
+    em: ({ children }) => (
+      <em className="italic text-slate-700">
+        {animateStreamNode(children, isStreaming)}
+      </em>
+    ),
+    blockquote: ({ children }) => (
+      <blockquote
+        className={`border-l-2 border-slate-200 pl-4 italic text-slate-600 ${blockAnim}`}
+      >
+        {children}
+      </blockquote>
+    ),
+    code: ({ className, children, ...props }) => {
+      const isBlock = Boolean(className);
+      if (isBlock) {
+        return (
+          <code
+            className={`block overflow-x-auto rounded-xl bg-slate-900/[0.035] p-3.5 font-mono text-[13px] leading-relaxed text-slate-800 ${className ?? ""}`}
+            {...props}
+          >
+            {children}
+          </code>
+        );
+      }
+      return (
+        <code
+          className="rounded-md bg-slate-900/[0.05] px-1.5 py-0.5 font-mono text-[13px] text-slate-800"
+          {...props}
+        >
+          {children}
+        </code>
+      );
+    },
+    pre: ({ children }) => (
+      <pre className={`my-2 overflow-x-auto ${blockAnim}`}>{children}</pre>
+    ),
+    hr: () => <hr className="my-5 border-slate-200/70" />,
+    a: ({ href, children }) => {
+      if (href && href.startsWith("cite:")) {
+        const num = Number(href.slice(5));
+        return (
+          <button
+            type="button"
+            onClick={() => onCitationClick?.(num)}
+            className="mx-0.5 inline-flex h-[18px] min-w-[18px] -translate-y-[1px] items-center justify-center rounded-full bg-blue-600/[0.08] px-1.5 font-mono text-[10.5px] font-medium text-blue-700 transition-all duration-200 hover:bg-blue-600 hover:text-white hover:scale-105 active:scale-95 align-baseline"
+            title={`Inspect official source [${num}]`}
+          >
+            {num}
+          </button>
+        );
+      }
+      return (
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-blue-600 underline decoration-blue-600/30 underline-offset-2 transition-colors hover:text-blue-800 hover:decoration-blue-600"
+        >
+          {children}
+        </a>
+      );
+    },
+    table: ({ children }) => (
+      <div
+        className={`my-3.5 overflow-x-auto rounded-2xl border border-slate-200/80 bg-white/80 ${blockAnim}`}
+      >
+        <table className="min-w-full border-collapse text-left text-[13.5px]">
+          {children}
+        </table>
+      </div>
+    ),
+    thead: ({ children }) => (
+      <thead className="bg-slate-50/90 text-slate-700">{children}</thead>
+    ),
+    th: ({ children }) => (
+      <th className="border-b border-slate-200/80 px-3.5 py-2.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
+        {animateStreamNode(children, isStreaming)}
+      </th>
+    ),
+    td: ({ children }) => (
+      <td className="border-b border-slate-100/80 px-3.5 py-2.5 align-top text-slate-700">
+        {animateStreamNode(children, isStreaming)}
+      </td>
+    ),
+  };
 
   return (
     <div className="space-y-3 text-[15px] leading-[1.72] text-slate-800 selection:bg-blue-100 selection:text-blue-950">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        urlTransform={(url) => url}
-        components={{
-          h1: ({ children }) => (
-            <h1
-              className={`mt-5 mb-2 text-lg font-semibold tracking-tight text-slate-950 ${blockAnim}`}
+      {segments.map((seg, idx) => {
+        if (seg.type === "openui") {
+          return (
+            <OpenUIBlock
+              key={`openui-${idx}`}
+              code={seg.code}
+              isStreaming={isStreaming && !seg.closed}
+              onCitationClick={onCitationClick}
+              onPromptSelect={onPromptSelect}
+            />
+          );
+        }
+
+        const normalized = normalizeDisplayMarkdown(seg.content);
+        const withCitationLinks = normalized.replace(
+          /\[(\d+)\](?!\()/g,
+          "[[$1]](cite:$1)",
+        );
+
+        return (
+          <div key={`md-${idx}`} className="space-y-3">
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              urlTransform={(url) => url}
+              components={markdownComponents}
             >
-              {animateStreamNode(children, isStreaming)}
-            </h1>
-          ),
-          h2: ({ children }) => (
-            <h2
-              className={`mt-5 mb-1.5 text-[16px] font-semibold tracking-tight text-slate-950 ${blockAnim}`}
-            >
-              {animateStreamNode(children, isStreaming)}
-            </h2>
-          ),
-          h3: ({ children }) => (
-            <h3
-              className={`mt-4 mb-1 text-[15px] font-semibold tracking-tight text-slate-900 ${blockAnim}`}
-            >
-              {animateStreamNode(children, isStreaming)}
-            </h3>
-          ),
-          p: ({ children }) => (
-            <p className={`leading-[1.72] ${blockAnim}`}>
-              {animateStreamNode(children, isStreaming)}
-            </p>
-          ),
-          ul: ({ children }) => (
-            <ul className={`list-disc space-y-1.5 pl-5 marker:text-slate-300 ${blockAnim}`}>
-              {children}
-            </ul>
-          ),
-          ol: ({ children }) => (
-            <ol className={`list-decimal space-y-1.5 pl-5 marker:text-slate-400 ${blockAnim}`}>
-              {children}
-            </ol>
-          ),
-          li: ({ children }) => (
-            <li className={`leading-[1.7] pl-0.5 ${blockAnim}`}>
-              {animateStreamNode(children, isStreaming)}
-            </li>
-          ),
-          strong: ({ children }) => (
-            <strong className="font-semibold text-slate-950">
-              {animateStreamNode(children, isStreaming)}
-            </strong>
-          ),
-          em: ({ children }) => (
-            <em className="italic text-slate-700">
-              {animateStreamNode(children, isStreaming)}
-            </em>
-          ),
-          blockquote: ({ children }) => (
-            <blockquote
-              className={`border-l-2 border-slate-200 pl-4 italic text-slate-600 ${blockAnim}`}
-            >
-              {children}
-            </blockquote>
-          ),
-          code: ({ className, children, ...props }) => {
-            const isBlock = Boolean(className);
-            if (isBlock) {
-              return (
-                <code
-                  className={`block overflow-x-auto rounded-xl bg-slate-900/[0.035] p-3.5 font-mono text-[13px] leading-relaxed text-slate-800 ${className ?? ""}`}
-                  {...props}
-                >
-                  {children}
-                </code>
-              );
-            }
-            return (
-              <code
-                className="rounded-md bg-slate-900/[0.05] px-1.5 py-0.5 font-mono text-[13px] text-slate-800"
-                {...props}
-              >
-                {children}
-              </code>
-            );
-          },
-          pre: ({ children }) => (
-            <pre className={`my-2 overflow-x-auto ${blockAnim}`}>{children}</pre>
-          ),
-          hr: () => <hr className="my-5 border-slate-200/70" />,
-          a: ({ href, children }) => {
-            if (href && href.startsWith("cite:")) {
-              const num = Number(href.slice(5));
-              return (
-                <button
-                  type="button"
-                  onClick={() => onCitationClick?.(num)}
-                  className="mx-0.5 inline-flex h-[18px] min-w-[18px] -translate-y-[1px] items-center justify-center rounded-full bg-blue-600/[0.08] px-1.5 font-mono text-[10.5px] font-medium text-blue-700 transition-all duration-200 hover:bg-blue-600 hover:text-white hover:scale-105 active:scale-95 align-baseline"
-                  title={`Inspect official source [${num}]`}
-                >
-                  {num}
-                </button>
-              );
-            }
-            return (
-              <a
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-blue-600 underline decoration-blue-600/30 underline-offset-2 transition-colors hover:text-blue-800 hover:decoration-blue-600"
-              >
-                {children}
-              </a>
-            );
-          },
-          table: ({ children }) => (
-            <div
-              className={`my-3.5 overflow-x-auto rounded-2xl border border-slate-200/80 bg-white/80 ${blockAnim}`}
-            >
-              <table className="min-w-full border-collapse text-left text-[13.5px]">
-                {children}
-              </table>
-            </div>
-          ),
-          thead: ({ children }) => (
-            <thead className="bg-slate-50/90 text-slate-700">{children}</thead>
-          ),
-          th: ({ children }) => (
-            <th className="border-b border-slate-200/80 px-3.5 py-2.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
-              {animateStreamNode(children, isStreaming)}
-            </th>
-          ),
-          td: ({ children }) => (
-            <td className="border-b border-slate-100/80 px-3.5 py-2.5 align-top text-slate-700">
-              {animateStreamNode(children, isStreaming)}
-            </td>
-          ),
-        }}
-      >
-        {withCitationLinks}
-      </ReactMarkdown>
+              {withCitationLinks}
+            </ReactMarkdown>
+          </div>
+        );
+      })}
 
       {isStreaming && (
         <span

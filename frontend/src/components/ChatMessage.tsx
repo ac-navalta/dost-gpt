@@ -6,12 +6,14 @@ import { BookOpen, Check, Copy, ThumbsDown, ThumbsUp } from "lucide-react";
 import { AsciiThinking } from "@/components/AsciiLogo";
 import { MarkdownMessage } from "@/components/MarkdownMessage";
 import { useSmoothStream } from "@/hooks/useSmoothStream";
+import { toCopyableText } from "@/lib/openui/parser";
 import type { UIMessage } from "@/lib/types";
 
 interface ChatMessageProps {
   message: UIMessage;
   onOpenSources: (msg: UIMessage, citeIdx?: number | null) => void;
   onFeedback: (msgId: string, traceId: string, vote: -1 | 1) => void;
+  onPromptSelect?: (prompt: string) => void;
 }
 
 /**
@@ -90,6 +92,7 @@ function AssistantStreamMessage({
   message,
   onOpenSources,
   onFeedback,
+  onPromptSelect,
 }: ChatMessageProps) {
   const [copied, setCopied] = useState(false);
   const { displayedText, isAnimating } = useSmoothStream(
@@ -108,7 +111,7 @@ function AssistantStreamMessage({
   async function handleCopy() {
     if (!message.content) return;
     try {
-      await navigator.clipboard.writeText(message.content);
+      await navigator.clipboard.writeText(toCopyableText(message.content));
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -154,6 +157,7 @@ function AssistantStreamMessage({
                 content={displayedText}
                 isStreaming={isAnimating}
                 onCitationClick={(idx) => onOpenSources(message, idx)}
+                onPromptSelect={onPromptSelect}
               />
             </motion.div>
           )}
