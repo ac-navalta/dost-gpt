@@ -26,6 +26,7 @@ interface ChecklistStateValue {
 }
 
 const ChecklistContext = createContext<ChecklistStateValue | null>(null);
+const ComparisonColumnsContext = createContext<number | null>(null);
 
 function CitationBadges({ citations }: { citations?: number[] }) {
   const { onCitationClick } = useContext(OpenUIInteractionContext);
@@ -214,30 +215,40 @@ export const ComparisonRow = defineComponent({
   name: "ComparisonRow",
   description: "One comparison row inside ProgramComparison.",
   props: z.object({
-    metric: z.string().describe("Criterion name, e.g. 'Monthly Stipend'"),
+    metric: z.string().describe("First column label (program or criterion name)"),
     values: z
       .array(z.string())
-      .describe("One cell value per column in the exact same order as ProgramComparison.columns"),
+      .describe("Array of strings for the remaining columns in exact order"),
     citations: z
       .array(z.number().int().positive())
       .optional()
       .describe("1-based source numbers backing this row"),
   }),
-  component: ({ props }) => (
-    <tr className="border-b border-slate-100/80 last:border-b-0 transition-colors hover:bg-slate-50/50">
-      <td className="px-3.5 py-2.5 align-top font-medium text-slate-900">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span>{props.metric}</span>
-          <CitationBadges citations={props.citations} />
-        </div>
-      </td>
-      {(props.values ?? []).map((val, idx) => (
-        <td key={idx} className="px-3.5 py-2.5 align-top text-slate-700">
-          {val}
+  component: ({ props }) => {
+    const expectedValueCols = useContext(ComparisonColumnsContext);
+    const rawValues = props.values ?? [];
+    const colCount = expectedValueCols ?? rawValues.length;
+    const cells =
+      colCount > 0
+        ? Array.from({ length: colCount }, (_, i) => rawValues[i] ?? "—")
+        : rawValues;
+
+    return (
+      <tr className="border-b border-slate-100/80 last:border-b-0 transition-colors hover:bg-slate-50/50">
+        <td className="px-3.5 py-2.5 align-top font-medium text-slate-900">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span>{props.metric}</span>
+            <CitationBadges citations={props.citations} />
+          </div>
         </td>
-      ))}
-    </tr>
-  ),
+        {cells.map((val, idx) => (
+          <td key={idx} className="px-3.5 py-2.5 align-top text-slate-700">
+            {val}
+          </td>
+        ))}
+      </tr>
+    );
+  },
 });
 
 /* -------------------------------------------------------------------------- */
@@ -385,42 +396,73 @@ export const ProgramComparison = defineComponent({
     title: z.string().describe("Comparison heading"),
     columns: z
       .array(z.string())
-      .describe("Column headers for the compared programs/tracks, e.g. ['Undergraduate (UGS)', 'JLSS']"),
+      .describe(
+        "All column headers including the first column, e.g. ['Program', 'Target Level', 'Monthly Stipend']",
+      ),
     rows: z.array(ComparisonRow.ref).describe("ComparisonRow items"),
   }),
-  component: ({ props, renderNode }) => (
-    <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white/95">
-      <div className="border-b border-slate-200/75 bg-slate-50/70 px-4 py-3">
-        <h4 className="text-[14.5px] font-semibold tracking-tight text-slate-950">
-          {props.title}
-        </h4>
-      </div>
-      <div className="overflow-x-auto">
-        <table className="min-w-full border-collapse text-left text-[13.5px]">
-          <thead className="bg-slate-50/90 text-slate-600">
-            <tr>
-              <th className="border-b border-slate-200/80 px-3.5 py-2.5 text-[11.5px] font-semibold uppercase tracking-wider text-slate-500">
-                Feature
-              </th>
-              {(props.columns ?? []).map((col, idx) => (
-                <th
-                  key={idx}
-                  className="border-b border-slate-200/80 px-3.5 py-2.5 text-[11.5px] font-semibold uppercase tracking-wider text-slate-600"
-                >
-                  {col}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {(props.rows ?? []).map((row, idx) => (
-              <React.Fragment key={idx}>{renderNode(row)}</React.Fragment>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  ),
+  component: ({ props, renderNode }) => {
+    const isStreaming = useIsStreaming();
+    const rawCols = (props.columns ?? []).filter(
+      (c): c is string => typeof c === "string" && c.trim().length > 0,
+    );
+    const rows = props.rows ?? [];
+    const maxValuesLen = rows.reduce((max, row) => {
+      const node = row as { props?: { values?: unknown } } | null | undefined;
+      const len = Array.isArray(node?.props?.values) ? node.props.values.length : 0;
+      return Math.max(max, len);
+    }, 0);
+
+    // Self-healing header alignment:
+    // - If columns includes the first-column header (columns.length === maxValuesLen + 1), use directly.
+    // - If columns omitted the first-column header (columns.length === maxValuesLen), prepend "Feature".
+    // - Once streaming completes, trim any trailing headers that have no row values at all.
+    let headers: string[];
+    if (maxValuesLen > 0 && rawCols.length === maxValuesLen) {
+      headers = ["Feature", ...rawCols];
+    } else if (!isStreaming && maxValuesLen > 0 && rawCols.length > maxValuesLen + 1) {
+      headers = rawCols.slice(0, maxValuesLen + 1);
+    } else if (rawCols.length > 0) {
+      headers = rawCols;
+    } else {
+      headers = ["Feature", ...Array.from({ length: maxValuesLen }, (_, i) => `Column ${i + 1}`)];
+    }
+
+    const expectedValueCols = Math.max(0, headers.length - 1);
+
+    return (
+      <ComparisonColumnsContext.Provider value={expectedValueCols}>
+        <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white/95">
+          <div className="border-b border-slate-200/75 bg-slate-50/70 px-4 py-3">
+            <h4 className="text-[14.5px] font-semibold tracking-tight text-slate-950">
+              {props.title}
+            </h4>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="min-w-full border-collapse text-left text-[13.5px]">
+              <thead className="bg-slate-50/90 text-slate-600">
+                <tr>
+                  {headers.map((col, idx) => (
+                    <th
+                      key={idx}
+                      className="border-b border-slate-200/80 px-3.5 py-2.5 text-[11.5px] font-semibold uppercase tracking-wider text-slate-500"
+                    >
+                      {col}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row, idx) => (
+                  <React.Fragment key={idx}>{renderNode(row)}</React.Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </ComparisonColumnsContext.Provider>
+    );
+  },
 });
 
 export const InfoCallout = defineComponent({
