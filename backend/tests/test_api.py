@@ -37,7 +37,14 @@ def test_chat_fast_path_and_injection_guardrail() -> None:
     g_data = greet.json()
     assert g_data["intent"] == "chitchat"
     assert g_data["abstained"] is False
-    assert "DOST-GPT" in g_data["answer"]
+    assert "Aiko" in g_data["answer"]
+
+    greet_tl = client.post("/api/v1/chat", json={"question": "Sino ka po?"})
+    assert greet_tl.status_code == 200
+    gtl_data = greet_tl.json()
+    assert gtl_data["intent"] == "chitchat"
+    assert "Aiko" in gtl_data["answer"]
+    assert "Tanungin mo lang ako" in gtl_data["answer"]
 
     inj = client.post(
         "/api/v1/chat",

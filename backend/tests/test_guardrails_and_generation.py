@@ -198,7 +198,14 @@ def test_build_system_instruction_wraps_xml_context_with_temporal_attributes() -
     )
     prompt = build_system_instruction([chunk])
     assert PROMPT_VERSION.startswith("v")
+    assert "You are Aiko" in prompt
+    assert "Respond strictly in clear, natural English" in prompt
+    assert "conversational Taglish" not in prompt
     assert '<source id="1"' in prompt
     assert 'cycle="2027-2028"' in prompt
     assert 'is_current="false"' in prompt
     assert "Deadline is 17 September 2026." in prompt
+
+    tl_prompt = build_system_instruction([chunk], response_language="taglish")
+    assert "conversational Taglish" in tl_prompt
+    assert "avoid stiff or archaic formal Tagalog" in tl_prompt

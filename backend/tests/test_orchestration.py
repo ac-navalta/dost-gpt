@@ -327,3 +327,15 @@ def test_reranker_ttl_cache_avoids_duplicate_gemini_calls() -> None:
     finally:
         mp.undo()
         reranker_mod._RERANK_CACHE.clear()
+
+
+def test_detect_response_language_separates_english_and_taglish() -> None:
+    from dostgpt.orchestration.planner import detect_response_language
+
+    assert detect_response_language("who is dost sei") == "en"
+    assert detect_response_language("What is the P.O. Box address of DOST-SEI?") == "en"
+    assert detect_response_language("Compare UGS and JLSS benefits") == "en"
+    assert detect_response_language("Magkano ang monthly stipend ng JLSS?") == "taglish"
+    assert detect_response_language("Sino ang DOST-SEI?") == "taglish"
+    assert detect_response_language("Pwede ba mag-apply kahit non-STEM?") == "taglish"
+    assert detect_response_language("Kamusta po!") == "taglish"
