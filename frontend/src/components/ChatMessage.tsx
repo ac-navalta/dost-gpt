@@ -11,7 +11,11 @@ import type { UIMessage } from "@/lib/types";
 
 interface ChatMessageProps {
   message: UIMessage;
-  onOpenSources: (msg: UIMessage, citeIdx?: number | null) => void;
+  onOpenSources: (
+    msg: UIMessage,
+    citeIdx?: number | null,
+    cluster?: number[],
+  ) => void;
   onFeedback: (msgId: string, traceId: string, vote: -1 | 1) => void;
   onPromptSelect?: (prompt: string) => void;
 }
@@ -177,7 +181,9 @@ function AssistantStreamMessage({
               <MarkdownMessage
                 content={displayedText}
                 isStreaming={isAnimating}
-                onCitationClick={(idx) => onOpenSources(message, idx)}
+                onCitationClick={(idx, cluster) =>
+                  onOpenSources(message, idx, cluster)
+                }
                 onPromptSelect={onPromptSelect}
               />
             </motion.div>
