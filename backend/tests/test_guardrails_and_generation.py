@@ -199,6 +199,7 @@ def test_build_system_instruction_wraps_xml_context_with_temporal_attributes() -
     prompt = build_system_instruction([chunk])
     assert PROMPT_VERSION.startswith("v")
     assert "You are Aiko" in prompt
+    assert "DIRECT OPENING" in prompt
     assert "Respond strictly in clear, natural English" in prompt
     assert "conversational Taglish" not in prompt
     assert '<source id="1"' in prompt
