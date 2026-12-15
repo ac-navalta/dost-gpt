@@ -88,7 +88,7 @@ export const BenefitItem = defineComponent({
       .describe("Optional short condition or frequency note"),
   }),
   component: ({ props }) => (
-    <div className="group flex flex-col justify-between gap-1.5 rounded-xl border border-neutral-200/80 bg-white/95 p-3.5 transition-all duration-200 hover:border-dost-200 hover:shadow-[0_6px_20px_-12px_rgba(0,172,235,0.28)]">
+    <div className="openui-item-enter group flex flex-col justify-between gap-1.5 rounded-xl border border-neutral-200/80 bg-white/95 p-3.5 transition-all duration-200 hover:border-dost-200 hover:shadow-[0_6px_20px_-12px_rgba(0,172,235,0.28)]">
       <div className="flex items-start justify-between gap-2">
         <span className="text-[12.5px] font-medium leading-snug text-neutral-600">
           {props.label}
@@ -118,7 +118,7 @@ export const TimelineStep = defineComponent({
     detail: z.string().optional().describe("Optional short clarification"),
   }),
   component: ({ props }) => (
-    <li className="relative pb-4 pl-6 last:pb-0">
+    <li className="openui-item-enter relative pb-4 pl-6 last:pb-0">
       <span
         aria-hidden="true"
         className="absolute left-[4.5px] top-[7px] h-2 w-2 rounded-full bg-dost-500 ring-4 ring-dost-500/15"
@@ -183,7 +183,7 @@ export const ChecklistItem = defineComponent({
             checklist?.toggleItem(itemKey);
           }
         }}
-        className={`flex cursor-pointer items-start gap-3 rounded-xl border px-3.5 py-2.5 transition-all duration-150 select-none ${
+        className={`openui-item-enter flex cursor-pointer items-start gap-3 rounded-xl border px-3.5 py-2.5 transition-all duration-150 select-none ${
           isChecked
             ? "border-dost-200 bg-dost-50/45"
             : "border-neutral-200/80 bg-white/95 hover:border-neutral-300"
@@ -261,7 +261,7 @@ export const ComparisonRow = defineComponent({
         : rawValues;
 
     return (
-      <tr className="border-b border-slate-100/80 last:border-b-0 transition-colors hover:bg-slate-50/50">
+      <tr className="openui-item-enter border-b border-slate-100/80 last:border-b-0 transition-colors hover:bg-slate-50/50">
         <td className="px-3.5 py-2.5 align-top font-medium text-slate-900">
           <div className="flex flex-wrap items-center gap-1.5">
             <span>{props.metric}</span>
@@ -607,7 +607,7 @@ export const FollowUpChips = defineComponent({
             type="button"
             disabled={isStreaming}
             onClick={() => onPromptSelect?.(prompt)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200/90 bg-white px-3 py-1.5 text-left text-[12.5px] font-medium text-neutral-700 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all duration-150 hover:border-dost-500/60 hover:bg-dost-50/60 hover:text-dost-800 active:scale-[0.98] disabled:cursor-default disabled:opacity-50"
+            className="openui-item-enter inline-flex items-center gap-1.5 rounded-full border border-neutral-200/90 bg-white px-3 py-1.5 text-left text-[12.5px] font-medium text-neutral-700 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all duration-150 hover:border-dost-500/60 hover:bg-dost-50/60 hover:text-dost-800 active:scale-[0.98] disabled:cursor-default disabled:opacity-50"
           >
             <span>{prompt}</span>
             <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
@@ -924,7 +924,9 @@ export const WidgetGroup = defineComponent({
       className="my-3 space-y-3"
     >
       {(props.widgets ?? []).map((widget, idx) => (
-        <React.Fragment key={idx}>{renderNode(widget)}</React.Fragment>
+        <div key={idx} className="openui-enter">
+          {renderNode(widget)}
+        </div>
       ))}
     </motion.div>
   ),
