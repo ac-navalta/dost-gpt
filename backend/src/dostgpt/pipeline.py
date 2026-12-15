@@ -23,6 +23,7 @@ from dostgpt.generation.prompts import (
 from dostgpt.guardrails.input_guard import check_input, redact_pii
 from dostgpt.guardrails.output_guard import (
     build_abstention_message,
+    sanitize_markdown_output,
     should_abstain,
     verify_citations,
 )
@@ -323,17 +324,21 @@ def answer_question(
     response_language = plan.response_language
 
     if plan.intent == "chitchat":
+        cleaned_direct = (
+            sanitize_markdown_output(plan.direct_reply).strip() if plan.direct_reply else ""
+        )
+        chitchat_msg = cleaned_direct or get_chitchat_response(
+            response_language,
+            guard.sanitized_query,
+            recent_replies=recent_replies,
+        )
         return RAGResponse(
             trace_id=trace_id,
-            answer=get_chitchat_response(
-                response_language,
-                guard.sanitized_query,
-                recent_replies=recent_replies,
-            ),
+            answer=chitchat_msg,
             intent="chitchat",
             abstained=False,
             blocked_reason=None,
-            model="fast_path",
+            model=plan.planner_mode,
             prompt_version=PROMPT_VERSION,
             resolved_query=plan.standalone_query,
             target_programs=plan.target_programs,
@@ -514,22 +519,24 @@ def stream_question(
     response_language = plan.response_language
 
     if plan.intent in ("chitchat", "out_of_scope"):
-        msg = (
-            get_chitchat_response(
+        if plan.intent == "chitchat":
+            cleaned_direct = (
+                sanitize_markdown_output(plan.direct_reply).strip() if plan.direct_reply else ""
+            )
+            msg = cleaned_direct or get_chitchat_response(
                 response_language,
                 guard.sanitized_query,
                 recent_replies=recent_replies,
             )
-            if plan.intent == "chitchat"
-            else get_out_of_scope_response(response_language, recent_replies=recent_replies)
-        )
+        else:
+            msg = get_out_of_scope_response(response_language, recent_replies=recent_replies)
         yield {
             "type": "meta",
             "trace_id": trace_id,
             "intent": plan.intent,
             "abstained": plan.intent == "out_of_scope",
             "blocked_reason": "out_of_scope" if plan.intent == "out_of_scope" else None,
-            "model": "fast_path" if plan.intent == "chitchat" else "router",
+            "model": plan.planner_mode if plan.intent == "chitchat" else "router",
             "prompt_version": PROMPT_VERSION,
             "resolved_query": plan.standalone_query,
             "target_programs": plan.target_programs,
