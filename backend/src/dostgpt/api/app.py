@@ -8,10 +8,10 @@ import threading
 import time
 import uuid
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from sqlalchemy import text
@@ -78,13 +78,15 @@ class _SlidingWindowRateLimiter:
 
 
 _rate_limiter = _SlidingWindowRateLimiter(max_requests=20, window_seconds=60.0)
+_feedback_limiter = _SlidingWindowRateLimiter(max_requests=30, window_seconds=60.0)
+_read_limiter = _SlidingWindowRateLimiter(max_requests=60, window_seconds=60.0)
 
 
 def _client_ip(request: Request) -> str:
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+        return forwarded.split(",")[0].strip()[:64] or "unknown"
+    return (request.client.host if request.client else "unknown")[:64]
 
 
 def _persist_trace_safe(
@@ -149,10 +151,29 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins or ["http://localhost:3000"],
-        allow_credentials=True,
+        allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["*"],
+        allow_headers=["Content-Type", "Accept"],
     )
+
+    @app.middleware("http")
+    async def add_security_headers(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault(
+            "Permissions-Policy",
+            "camera=(), microphone=(), geolocation=()",
+        )
+        response.headers.setdefault(
+            "Strict-Transport-Security",
+            "max-age=31536000; includeSubDomains",
+        )
+        return response
 
     @app.get("/api/v1/health", response_model=HealthResponse)
     def health() -> HealthResponse:
@@ -180,7 +201,12 @@ def create_app() -> FastAPI:
         return CorpusStatusResponse.model_validate(stats)
 
     @app.get("/api/v1/telemetry/summary", response_model=TelemetrySummaryResponse)
-    def telemetry_summary() -> TelemetrySummaryResponse:
+    def telemetry_summary(request: Request) -> TelemetrySummaryResponse:
+        if not _read_limiter.allow(_client_ip(request)):
+            raise HTTPException(
+                status_code=429,
+                detail="Rate limit exceeded. Please wait a moment before refreshing status.",
+            )
         try:
             with get_session() as db:
                 summary = TraceRepository(db).telemetry_summary()
@@ -338,7 +364,12 @@ def create_app() -> FastAPI:
         )
 
     @app.post("/api/v1/feedback", response_model=FeedbackResponse)
-    def feedback(req: FeedbackRequest) -> FeedbackResponse:
+    def feedback(req: FeedbackRequest, request: Request) -> FeedbackResponse:
+        if not _feedback_limiter.allow(_client_ip(request)):
+            raise HTTPException(
+                status_code=429,
+                detail="Rate limit exceeded. Please wait a moment before sending feedback.",
+            )
         try:
             tid = uuid.UUID(req.trace_id)
         except ValueError as exc:

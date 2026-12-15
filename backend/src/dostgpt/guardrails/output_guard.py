@@ -4,8 +4,21 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
 from dostgpt.retrieval.schemas import RetrievalResult
+
+_TRUSTED_URL_SUFFIXES: tuple[str, ...] = (
+    "science-scholarships.ph",
+    "dost.gov.ph",
+    "gov.ph",
+    "edu.ph",
+)
+_PROMPT_LEAK_RE = re.compile(
+    r"(?:STRICT\s+GROUNDING\s*&\s*SAFETY\s+RULES:|RESPONSE\s+LANGUAGE:|"
+    r"</?(?:context|source)\b[^>]*>)",
+    re.IGNORECASE,
+)
 
 _CITATION_RE = re.compile(r"\[(\d+)\]")
 _FENCED_CODE_RE = re.compile(r"(```[\s\S]*?```)")
@@ -148,11 +161,31 @@ def _sanitize_segment(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", out)
 
 
+def is_trusted_dost_url(url: str) -> bool:
+    """Allow only HTTPS links on official DOST-SEI, Philippine government, or .edu.ph hosts."""
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return False
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower().rstrip(".")
+    return any(host == suffix or host.endswith(f".{suffix}") for suffix in _TRUSTED_URL_SUFFIXES)
+
+
+def scrub_prompt_leaks(text: str) -> str:
+    """Remove accidental echoes of internal prompt headers or XML context tags."""
+    return _PROMPT_LEAK_RE.sub("", text)
+
+
 def _sanitize_openui_block(block: str) -> str:
-    """Clean accidental LaTeX or `<br>` inside double-quoted strings of an OpenUI block."""
+    """Clean LaTeX/HTML artifacts and strip untrusted URLs inside OpenUI string literals."""
 
     def _clean_literal(match: re.Match[str]) -> str:
         raw_inner = match.group(1)
+        stripped = raw_inner.strip()
+        if re.match(r"^(?:https?|javascript|data|vbscript):", stripped, re.IGNORECASE):
+            return f'"{stripped}"' if is_trusted_dost_url(stripped) else '""'
         # Skip strings without LaTeX or HTML artifacts to preserve exact escaping
         if not any(tok in raw_inner for tok in ("$", "<br", "<sup", "<b", "<i", "&nbsp;", "\\(")):
             return match.group(0)
@@ -163,10 +196,10 @@ def _sanitize_openui_block(block: str) -> str:
 
 
 def sanitize_markdown_output(text: str) -> str:
-    """Normalize accidental LaTeX math and raw HTML tags in model output outside code blocks."""
+    """Normalize accidental LaTeX math, raw HTML tags, prompt leaks, and untrusted OpenUI URLs."""
     if not text:
         return ""
-    segments = _FENCED_CODE_RE.split(text)
+    segments = _FENCED_CODE_RE.split(scrub_prompt_leaks(text))
     for idx, seg in enumerate(segments):
         if idx % 2 == 0:
             segments[idx] = _sanitize_segment(seg)

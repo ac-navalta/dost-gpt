@@ -16,6 +16,28 @@ import {
 } from "lucide-react";
 import { z } from "zod/v4";
 
+const TRUSTED_LINK_SUFFIXES = [
+  "science-scholarships.ph",
+  "dost.gov.ph",
+  "gov.ph",
+  "edu.ph",
+];
+
+function sanitizeOfficialUrl(raw?: string): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== "https:") return null;
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+    const allowed = TRUSTED_LINK_SUFFIXES.some(
+      (suffix) => host === suffix || host.endsWith(`.${suffix}`),
+    );
+    return allowed ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface OpenUIInteractionHandlers {
   onCitationClick?: (index: number) => void;
   onPromptSelect?: (prompt: string) => void;
@@ -160,8 +182,7 @@ export const ChecklistItem = defineComponent({
     const isStreaming = useIsStreaming();
     const itemKey = statementId ?? props.label;
     const isChecked = Boolean(checklist?.checkedMap[itemKey]);
-    const safeUrl =
-      props.url && /^https?:\/\//i.test(props.url.trim()) ? props.url.trim() : null;
+    const safeUrl = sanitizeOfficialUrl(props.url);
 
     return (
       <div

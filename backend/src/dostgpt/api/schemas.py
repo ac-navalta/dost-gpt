@@ -14,9 +14,10 @@ class ChatRequest(BaseModel):
     history: list[ChatMessage] = Field(default_factory=list, max_length=20)
     program: str | None = Field(
         default=None,
+        pattern=r"^[a-z0-9_]{1,32}$",
         description="Optional DOST-SEI program filter key (e.g., 'ugs', 'jlss', 'asthrdp').",
     )
-    session_id: str | None = Field(default=None, max_length=64)
+    session_id: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]{1,64}$")
 
 
 class SourceDTO(BaseModel):

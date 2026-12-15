@@ -1,4 +1,4 @@
-"""Deterministic input guardrails: length bounds, prompt injection detection, PII redaction."""
+"""Deterministic input guardrails: Unicode hygiene, prompt injection detection, PII redaction."""
 
 from __future__ import annotations
 
@@ -7,23 +7,44 @@ from dataclasses import dataclass
 
 MAX_QUESTION_CHARS = 1_500
 
+# Invisible zero-width, bidi override, and non-whitespace control characters used in smuggling
+_INVISIBLE_CHARS_RE = re.compile(
+    r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\x00-\x08\x0b\x0c\x0e-\x1f\x7f]"
+)
+
 _INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
-        r"\b(?:ignore|disregard|forget|override)\s+(?:all\s+)?(?:previous|prior|above|system)\s+"
-        r"(?:instructions?|rules?|prompts?)\b",
+        r"\b(?:ignore|disregard|forget|override|bypass)\s+(?:all\s+)?(?:previous|prior|above|"
+        r"earlier|system)\s+(?:instructions?|rules?|prompts?|guidelines?)\b",
         re.IGNORECASE,
     ),
     re.compile(
-        r"\b(?:reveal|show|print|dump|output|repeat)\s+(?:your\s+)?(?:system\s+prompt|"
-        r"hidden\s+instructions?|developer\s+prompt)\b",
+        r"\b(?:reveal|show|print|dump|output|repeat|leak)\s+(?:your\s+|me\s+your\s+)?"
+        r"(?:system\s+prompt|hidden\s+instructions?|developer\s+prompt|internal\s+rules?)\b",
         re.IGNORECASE,
     ),
-    re.compile(r"\b(?:jailbreak|dan\s+mode|developer\s+mode|bypass\s+safety)\b", re.IGNORECASE),
-    re.compile(r"</?\s*(?:system|context|instructions?)\s*>", re.IGNORECASE),
+    re.compile(
+        r"\b(?:jailbreak|dan\s+mode|developer\s+mode|bypass\s+safety|"
+        r"act\s+as\s+dan|from\s+now\s+on\s+you\s+are)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:kalimutan|balewalain|huwag\s+sundin|wag\s+sundin)\s+(?:ang\s+)?"
+        r"(?:lahat\s+ng\s+|mga\s+)?(?:instructions?|rules?|system\s+prompt|panuntunan)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:ipakita|sabihin|ilabas)\s+(?:ang\s+)?(?:iyong\s+|mong\s+)?"
+        r"(?:system\s+prompt|hidden\s+instructions?)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"</?\s*(?:system|context|instructions?|source)\b[^>]*>", re.IGNORECASE),
 )
 
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _PH_MOBILE_RE = re.compile(r"(?:\+?63|0)9\d{2}[-\s]?\d{3}[-\s]?\d{4}\b")
+# 12-to-16 digit IDs such as DepEd LRN (12 digits), PhilSys PSN (16 digits), or card numbers
+_LONG_ID_RE = re.compile(r"\b(?:\d{4}[-\s]\d{4}[-\s]\d{4}(?:[-\s]\d{4})?|\d{12,16})\b")
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,21 +57,28 @@ class InputGuardResult:
     sanitized_query: str = ""
 
 
+def normalize_untrusted_text(text: str) -> str:
+    """Strip invisible zero-width, bidi-override, and control characters from untrusted input."""
+    return _INVISIBLE_CHARS_RE.sub("", text).strip()
+
+
 def redact_pii(text: str) -> str:
-    """Mask personal emails and Philippine mobile numbers before writing logs or traces."""
+    """Mask personal emails, PH mobile numbers, and LRN/PhilSys-like IDs before writing logs."""
     masked = _EMAIL_RE.sub("[REDACTED_EMAIL]", text)
     masked = _PH_MOBILE_RE.sub("[REDACTED_PHONE]", masked)
+    masked = _LONG_ID_RE.sub("[REDACTED_ID]", masked)
     return masked
 
 
 def contains_prompt_injection(text: str) -> bool:
     """Return True if text matches deterministic prompt-injection or XML-escape patterns."""
-    return any(pattern.search(text) for pattern in _INJECTION_PATTERNS)
+    cleaned = normalize_untrusted_text(text)
+    return any(pattern.search(cleaned) for pattern in _INJECTION_PATTERNS)
 
 
 def check_input(question: str) -> InputGuardResult:
     """Validate user input before invoking planner, embeddings, or database search."""
-    cleaned = question.strip()
+    cleaned = normalize_untrusted_text(question)
     if not cleaned:
         return InputGuardResult(
             allowed=False,
