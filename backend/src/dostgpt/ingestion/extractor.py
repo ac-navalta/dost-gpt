@@ -12,8 +12,7 @@ from bs4 import BeautifulSoup, Tag
 from google.genai import types
 from markdownify import markdownify as html_to_md
 
-from dostgpt.core.config import get_settings
-from dostgpt.core.gemini import gemini_retry, get_gemini_client
+from dostgpt.core.gemini import generate_with_fallback
 from dostgpt.ingestion.crawler import CrawledAsset
 from dostgpt.ingestion.hashing import extract_academic_year, normalize_markdown
 from dostgpt.ingestion.schemas import ExtractedDocument
@@ -159,38 +158,96 @@ def extract_html(html: str, *, title: str, base_url: str = "") -> str:
     return _clean_markdown(raw_md, title)
 
 
-@gemini_retry
-def _transcribe_scanned_pdf(pdf_bytes: bytes) -> str:
-    """Fallback OCR via Gemini multimodal for image-only scanned government PDFs."""
-    settings = get_settings()
-    resp = get_gemini_client().models.generate_content(
-        model=settings.gemini_chat_model,
+_SPLIT_WORD_PIPE_RE = re.compile(r"[a-z]\s*\|\s*[a-z]")
+_SHATTERED_BOLD_CELL_RE = re.compile(r"\*\*[A-Z]{1,3}\*\*\|")
+_PDF_BR_RE = re.compile(r"[ \t]*<br\s*/?>[ \t]*", re.IGNORECASE)
+
+_PDF_VISION_PROMPT = """Transcribe this official DOST-SEI PDF into clean, accurate Markdown.
+
+STRICT LAYOUT & TABLE RULES:
+1. Multi-panel / tri-fold brochures: Read each visual panel/column separately in natural reading
+   order (top-to-bottom within each panel, then left-to-right across panels). NEVER merge text or
+   tables from two adjacent brochure panels onto the same row.
+2. Exact table alignment: Preserve every row-to-column mapping verbatim. When a cell contains a
+   dash (`—` / `-`) or is visually blank, write `—` in that cell — NEVER shift values from an
+   adjacent row or column into an empty cell.
+3. Checkmark matrices (e.g., Degree Programs × Partner Universities): Instead of wide sparse pipe
+   tables with dozens of empty columns, format each degree program as a clear bullet or table row
+   explicitly naming ONLY the universities and degree levels (MS / PhD) that have a checkmark (✓)
+   on that exact row.
+4. Keep all program names, university names, degree names, amounts, dates, emails, phone numbers,
+   and form IDs 100% verbatim. Use plain text / Unicode (`—`, `≥`, `×`) with no raw HTML `<br>`."""
+
+
+def _replace_pdf_br_table_safe(raw_md: str) -> str:
+    """Replace `<br>` with `; ` inside Markdown table rows and newlines in prose."""
+    out: list[str] = []
+    for line in raw_md.splitlines():
+        if line.lstrip().startswith("|"):
+            out.append(_PDF_BR_RE.sub("; ", line))
+        else:
+            out.append(_PDF_BR_RE.sub("\n", line))
+    return "\n".join(out)
+
+
+def _looks_like_garbled_pdf_layout(raw_md: str, *, has_landscape_page: bool = False) -> bool:
+    """Detect scanned PDFs, landscape multi-panel brochures, or mangled PyMuPDF tables."""
+    stripped = raw_md.strip()
+    if len(stripped) < 100:
+        return True
+    if has_landscape_page:
+        return True
+    if len(_SHATTERED_BOLD_CELL_RE.findall(stripped)) >= 2:
+        return True
+    return len(_SPLIT_WORD_PIPE_RE.findall(stripped)) >= 3
+
+
+def _transcribe_scanned_pdf(pdf_bytes: bytes, *, title: str = "") -> str:
+    """Transcribe scanned, landscape brochure, or complex matrix PDFs via Gemini multimodal."""
+    prompt = f"Document title: {title}\n\n{_PDF_VISION_PROMPT}" if title else _PDF_VISION_PROMPT
+    resp, _model = generate_with_fallback(
         contents=[
             types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
-            (
-                "Transcribe this official DOST-SEI document into clean Markdown, "
-                "preserving all headings, lists, numbers, and tables verbatim."
-            ),
+            prompt,
         ],
+        config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=8192),
     )
     return resp.text or ""
 
 
 def extract_pdf(pdf_bytes: bytes, *, title: str) -> str:
-    """Extract PDF bytes to clean Markdown via PyMuPDF4LLM with Gemini OCR fallback."""
+    """Extract PDF bytes to clean Markdown via PyMuPDF4LLM with layout-aware Gemini vision."""
     doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     try:
+        has_landscape_page = any(
+            doc.load_page(i).rect.width > doc.load_page(i).rect.height * 1.15
+            for i in range(doc.page_count)
+        )
         raw_md = str(pymupdf4llm.to_markdown(doc, use_ocr=False, write_images=False))
     finally:
         doc.close()
 
     raw_md = re.sub(r"</?mark>", "", raw_md)
-    raw_md = re.sub(r"<br\s*/?>", "\n", raw_md, flags=re.IGNORECASE)
+    raw_md = _replace_pdf_br_table_safe(raw_md)
     raw_md = re.sub(r"(?m)^\s*Page\s+\*{0,2}\d+\*{0,2}\s+of\s+\*{0,2}\d+\*{0,2}\s*$", "", raw_md)
     raw_md = re.sub(r"<!--.*?-->", "", raw_md, flags=re.DOTALL)
-    if len(raw_md.strip()) < 100:
-        logger.info("PDF '%s' has no text layer; falling back to Gemini OCR", title)
-        raw_md = _transcribe_scanned_pdf(pdf_bytes)
+
+    if _looks_like_garbled_pdf_layout(raw_md, has_landscape_page=has_landscape_page):
+        logger.info(
+            "PDF '%s' has landscape/complex/scanned layout; transcribing with Gemini vision",
+            title,
+        )
+        try:
+            vision_md = _transcribe_scanned_pdf(pdf_bytes, title=title)
+            if len(vision_md.strip()) >= 100:
+                raw_md = _replace_pdf_br_table_safe(vision_md)
+        except Exception as exc:
+            logger.warning(
+                "Gemini vision PDF transcription failed for '%s' (%s); keeping PyMuPDF output",
+                title,
+                exc,
+            )
+
     return _clean_markdown(raw_md, title)
 
 

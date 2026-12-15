@@ -135,3 +135,36 @@ def test_two_level_incremental_ingestion_reuses_unchanged_embeddings(db_session:
     assert run3.chunks_reused >= 1
     assert run3.chunks_embedded >= 1
     assert run3.chunks_embedded < run1.chunks_embedded
+
+
+def test_pdf_layout_corruption_detector_and_table_safe_br() -> None:
+    from dostgpt.ingestion.extractor import (
+        _looks_like_garbled_pdf_layout,
+        _replace_pdf_br_table_safe,
+    )
+
+    clean_portrait = (
+        "# DOST-SEI Guidelines\n\n"
+        "The S&T Undergraduate Scholarships support incoming first-year college students "
+        "pursuing priority science, technology, engineering, and mathematics programs."
+    )
+    assert _looks_like_garbled_pdf_layout(clean_portrait, has_landscape_page=False) is False
+    assert _looks_like_garbled_pdf_layout(clean_portrait, has_landscape_page=True) is True
+
+    mangled_strand = (
+        "and/or d i|octoral degrees i|in STEM in identified|universities in "
+        "|**CR**|**I**|**TERIA**| " + "x" * 120
+    )
+    assert _looks_like_garbled_pdf_layout(mangled_strand, has_landscape_page=False) is True
+
+    shattered_matrix = (
+        "||**ADMU**|**A**|**IM**|**CL**|**SU**|**U**|**S**|**T**|\n"
+        "|---|---|---|---|---|---|---|---|---|\n" + "x" * 120
+    )
+    assert _looks_like_garbled_pdf_layout(shattered_matrix, has_landscape_page=False) is True
+
+    raw_table = "|1<br>Engr. Albert G. Mariño|Chairperson|\nProse line 1<br>Prose line 2"
+    cleaned = _replace_pdf_br_table_safe(raw_table)
+    assert cleaned.splitlines()[0] == "|1; Engr. Albert G. Mariño|Chairperson|"
+    assert cleaned.splitlines()[1] == "Prose line 1"
+    assert cleaned.splitlines()[2] == "Prose line 2"
