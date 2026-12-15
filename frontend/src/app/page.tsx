@@ -212,6 +212,7 @@ export default function HomePage() {
       role: "assistant",
       content: "",
       isStreaming: true,
+      startedAt: Date.now(),
     };
 
     setMessages((prev) => [...prev, userMsg, placeholder]);
@@ -229,7 +230,9 @@ export default function HomePage() {
           if (event.type === "status") {
             setMessages((prev) =>
               prev.map((m) =>
-                m.id === assistantId ? { ...m, statusLabel: event.label } : m,
+                m.id === assistantId
+                  ? { ...m, statusStage: event.stage, statusLabel: event.label }
+                  : m,
               ),
             );
           } else if (event.type === "meta") {

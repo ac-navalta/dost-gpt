@@ -75,7 +75,9 @@ export interface UIMessage {
   feedback?: -1 | 1 | null;
   isStreaming?: boolean;
   isError?: boolean;
+  statusStage?: string;
   statusLabel?: string;
+  startedAt?: number;
 }
 
 export interface StreamStatusEvent {
