@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { ArrowDown, Download, Plus } from "lucide-react";
 import { AsciiLogo } from "@/components/AsciiLogo";
@@ -116,6 +116,31 @@ function buildSessionHistory(
   return clean.slice(-maxMessages);
 }
 
+interface ConversationTurn {
+  key: string;
+  user?: UIMessage;
+  assistant?: UIMessage;
+}
+
+function groupMessagesIntoTurns(messages: UIMessage[]): ConversationTurn[] {
+  const turns: ConversationTurn[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i];
+    if (msg.role === "user") {
+      const next = messages[i + 1];
+      if (next?.role === "assistant") {
+        turns.push({ key: msg.id, user: msg, assistant: next });
+        i++;
+      } else {
+        turns.push({ key: msg.id, user: msg });
+      }
+    } else {
+      turns.push({ key: msg.id, assistant: msg });
+    }
+  }
+  return turns;
+}
+
 export default function HomePage() {
   const [messages, setMessages] = useState<UIMessage[]>([]);
   const [input, setInput] = useState("");
@@ -135,8 +160,11 @@ export default function HomePage() {
   const sessionIdRef = useRef<string>(createSessionId());
   const abortControllerRef = useRef<AbortController | null>(null);
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
-  const pinnedToBottomRef = useRef<boolean>(true);
+  const latestTurnRef = useRef<HTMLDivElement | null>(null);
+  const [anchorTurnId, setAnchorTurnId] = useState<string | null>(null);
+  const [scrollViewportHeight, setScrollViewportHeight] = useState<number>(0);
 
+  const turns = useMemo(() => groupMessagesIntoTurns(messages), [messages]);
   const hasStarted = messages.length > 0;
   const hasExportableReply = messages.some(
     (m) => m.role === "assistant" && !m.isStreaming && !m.isError && m.content.trim().length > 0,
@@ -201,53 +229,73 @@ export default function HomePage() {
     });
   }, []);
 
-  // Smooth auto-follow while pinned to bottom without fighting manual scroll
-  useEffect(() => {
-    if (!hasStarted || !pinnedToBottomRef.current) return;
-    const el = scrollAreaRef.current;
-    if (!el) return;
-
-    const raf = requestAnimationFrame(() => {
-      const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-      if (distance > 2) {
-        el.scrollTo({
-          top: el.scrollHeight,
-          behavior: distance > 180 ? "smooth" : "auto",
-        });
-      }
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [messages, hasStarted]);
-
-  // Also keep following gently during smooth text stream expansion via ResizeObserver
-  useEffect(() => {
-    const el = scrollAreaRef.current;
-    if (!el || !hasStarted) return;
-    const contentEl = el.firstElementChild;
-    if (!contentEl) return;
-
-    const observer = new ResizeObserver(() => {
-      if (!pinnedToBottomRef.current) return;
-      el.scrollTop = el.scrollHeight;
-    });
-    observer.observe(contentEl);
-    return () => observer.disconnect();
-  }, [hasStarted]);
-
-  function handleScroll() {
+  const updateScrollDownIndicator = useCallback(() => {
     const el = scrollAreaRef.current;
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const isNearBottom = distanceFromBottom < 88;
-    pinnedToBottomRef.current = isNearBottom;
-    setShowScrollDown(!isNearBottom && distanceFromBottom > 140);
+    setShowScrollDown(distanceFromBottom > 84);
+  }, []);
+
+  // Track exact scroll container height so the latest turn reserves a clean viewport below the prompt
+  useEffect(() => {
+    const el = scrollAreaRef.current;
+    if (!el || !hasStarted) return;
+
+    const syncHeight = () => {
+      setScrollViewportHeight(el.clientHeight);
+      updateScrollDownIndicator();
+    };
+    syncHeight();
+
+    const viewportObserver = new ResizeObserver(syncHeight);
+    viewportObserver.observe(el);
+
+    const contentEl = el.firstElementChild;
+    const contentObserver = contentEl
+      ? new ResizeObserver(() => {
+          // Never force scroll downward during streaming — only update the overflow down-arrow indicator
+          updateScrollDownIndicator();
+        })
+      : null;
+    if (contentEl && contentObserver) {
+      contentObserver.observe(contentEl);
+    }
+
+    return () => {
+      viewportObserver.disconnect();
+      contentObserver?.disconnect();
+    };
+  }, [hasStarted, updateScrollDownIndicator]);
+
+  // Anchor the active user prompt cleanly at the top when a new turn starts (submit / edit / retry).
+  // After anchoring, scroll stays capped so the user's prompt and opening answer are never buried.
+  useEffect(() => {
+    if (!anchorTurnId || !hasStarted) return;
+    const el = scrollAreaRef.current;
+    const turnEl = latestTurnRef.current;
+    if (!el || !turnEl) return;
+
+    const raf = requestAnimationFrame(() => {
+      const topTarget =
+        turns.length <= 1 ? 0 : Math.max(0, turnEl.offsetTop - 40);
+      el.scrollTo({
+        top: topTarget,
+        behavior: turns.length <= 1 ? "auto" : "smooth",
+      });
+      updateScrollDownIndicator();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [anchorTurnId, hasStarted, turns.length, updateScrollDownIndicator]);
+
+  function handleScroll() {
+    updateScrollDownIndicator();
   }
 
   const handleNewChat = useCallback(() => {
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
     sessionIdRef.current = createSessionId();
-    pinnedToBottomRef.current = true;
+    setAnchorTurnId(null);
     setMessages([]);
     setInput("");
     setIsSending(false);
@@ -299,7 +347,6 @@ export default function HomePage() {
     const history = buildSessionHistory(prefixMessages);
     const controller = new AbortController();
     abortControllerRef.current = controller;
-    pinnedToBottomRef.current = true;
     setShowScrollDown(false);
 
     const userMsg: UIMessage = options.existingUserMsg ?? {
@@ -317,6 +364,7 @@ export default function HomePage() {
     };
 
     setMessages([...prefixMessages, userMsg, placeholder]);
+    setAnchorTurnId(assistantId);
     setIsSending(true);
 
     let receivedAnyEvent = false;
@@ -596,21 +644,56 @@ export default function HomePage() {
               <div
                 ref={scrollAreaRef}
                 onScroll={handleScroll}
-                className="h-full overflow-y-auto px-4 sm:px-6 scroll-smooth-custom"
+                className="relative h-full overflow-y-auto px-4 sm:px-6 scroll-smooth-custom"
               >
-                <div className="mx-auto flex w-full max-w-[680px] flex-col gap-7 pb-20 pt-14 sm:pt-16">
-                  {messages.map((msg) => (
-                    <ChatMessage
-                      key={msg.id}
-                      message={msg}
-                      isBusyGlobal={isSending}
-                      onOpenSources={openSourcesForMessage}
-                      onFeedback={handleFeedback}
-                      onPromptSelect={(prompt) => void handleSubmit(prompt)}
-                      onRetry={(id) => void handleRetryMessage(id)}
-                      onEdit={(id, text) => void handleEditMessage(id, text)}
-                    />
-                  ))}
+                <div className="mx-auto flex w-full max-w-[680px] flex-col gap-9 pb-20 pt-14 sm:pt-16">
+                  {turns.map((turn, idx) => {
+                    const isLatest = idx === turns.length - 1;
+                    const reserveViewport =
+                      isLatest && turns.length > 1 && scrollViewportHeight > 0;
+                    return (
+                      <div
+                        key={turn.key}
+                        ref={isLatest ? latestTurnRef : undefined}
+                        style={
+                          reserveViewport
+                            ? {
+                                minHeight: Math.max(
+                                  240,
+                                  scrollViewportHeight - 72,
+                                ),
+                              }
+                            : undefined
+                        }
+                        className="flex flex-col gap-6"
+                      >
+                        {turn.user && (
+                          <ChatMessage
+                            key={turn.user.id}
+                            message={turn.user}
+                            isBusyGlobal={isSending}
+                            onOpenSources={openSourcesForMessage}
+                            onFeedback={handleFeedback}
+                            onPromptSelect={(prompt) => void handleSubmit(prompt)}
+                            onRetry={(id) => void handleRetryMessage(id)}
+                            onEdit={(id, text) => void handleEditMessage(id, text)}
+                          />
+                        )}
+                        {turn.assistant && (
+                          <ChatMessage
+                            key={turn.assistant.id}
+                            message={turn.assistant}
+                            isBusyGlobal={isSending}
+                            onOpenSources={openSourcesForMessage}
+                            onFeedback={handleFeedback}
+                            onPromptSelect={(prompt) => void handleSubmit(prompt)}
+                            onRetry={(id) => void handleRetryMessage(id)}
+                            onEdit={(id, text) => void handleEditMessage(id, text)}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -693,8 +776,6 @@ export default function HomePage() {
                   <motion.button
                     type="button"
                     onClick={() => {
-                      pinnedToBottomRef.current = true;
-                      setShowScrollDown(false);
                       scrollToBottom(true);
                     }}
                     initial={{ opacity: 0, y: 10, scale: 0.85 }}
