@@ -44,4 +44,11 @@ class QueryPlan(BaseModel):
         default="en",
         description="Target conversational language matching the user's latest message.",
     )
+    direct_reply: str | None = Field(
+        default=None,
+        description=(
+            "Short contextual conversational reply emitted by the Tier-2 planner for open-ended "
+            "non-factual chitchat turns (e.g., 'Let me think', 'Are you there?')."
+        ),
+    )
     planner_mode: Literal["fast_path", "llm_planner", "fallback"] = "fast_path"

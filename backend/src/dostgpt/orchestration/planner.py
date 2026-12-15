@@ -207,6 +207,7 @@ class _LLMPlanOutput(BaseModel):
     academic_year: str | None = None
     include_historical: bool = False
     response_language: ResponseLanguage = "en"
+    direct_reply: str | None = None
 
 
 _PLANNER_SYSTEM_PROMPT = """You are the query planner for Aiko (DOST-GPT), an official assistant
@@ -215,8 +216,9 @@ scholarships in the Philippines.
 
 Analyze the user's latest message (and conversation history if provided) and output a JSON plan:
 1. `intent`:
-   - "chitchat": greetings, thanks, farewells, asking who you are (English or any Philippine
-     language such as Taglish, Cebuano/Bisaya, Hiligaynon, Ilocano, Bikol, Waray, Kapampangan).
+   - "chitchat": greetings, thanks, farewells, asking who you are, or brief conversational
+     remarks/pauses/acknowledgments (e.g., "are you there?", "let me think", "wait lang",
+     "okay got it", "hold on") in English or any Philippine language.
      NEVER classify "retry", "try again", or "ulit" as "chitchat".
    - "catalog": asking for an overview, list, or broad comparison of ALL DOST-SEI scholarship
      programs (e.g., "what scholarships does DOST offer?", "compare all scholarship programs").
@@ -239,7 +241,11 @@ Analyze the user's latest message (and conversation history if provided) and out
 6. `include_historical`: Set true ONLY if comparing past vs. current years or asking history.
 7. `response_language`: Classify ONLY the latest user message (never copy history language):
    "en" | "taglish" | "cebuano" | "hiligaynon" | "ilocano" | "other_ph". Default to "en" unless
-   the latest user message clearly uses words from a Philippine language."""
+   the latest user message clearly uses words from a Philippine language.
+8. `direct_reply`: ONLY set when `intent` is `"chitchat"` (otherwise MUST be `null`). Write a
+   natural, warm 1–2 sentence reply directly responding to what the user just said, matching
+   `response_language`. Do NOT re-introduce yourself as Aiko if conversation history already has
+   prior turns, and NEVER state any scholarship facts, amounts, deadlines, or policies."""
 
 
 def _call_llm_planner(prompt: str) -> _LLMPlanOutput:
@@ -403,6 +409,8 @@ def plan_query(
         final_language: ResponseLanguage = (
             llm_out.response_language if llm_out.response_language != "en" else detected_language
         )
+        raw_direct = (llm_out.direct_reply or "").strip() if llm_out.intent == "chitchat" else ""
+        direct_reply = raw_direct[:400] if raw_direct else None
         return QueryPlan(
             intent=llm_out.intent,
             standalone_query=llm_out.standalone_query.strip(),
@@ -411,6 +419,7 @@ def plan_query(
             academic_year=llm_out.academic_year,
             include_historical=llm_out.include_historical,
             response_language=final_language,
+            direct_reply=direct_reply,
             planner_mode="llm_planner",
         )
     except Exception as exc:
