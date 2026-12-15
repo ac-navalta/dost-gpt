@@ -2,16 +2,77 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
-import { ArrowDown, Plus } from "lucide-react";
+import { ArrowDown, Download, Plus } from "lucide-react";
 import { AsciiLogo } from "@/components/AsciiLogo";
 import { ChatComposer } from "@/components/ChatComposer";
 import { ChatMessage } from "@/components/ChatMessage";
 import { SourceDrawer } from "@/components/SourceDrawer";
 import { StatusPopover } from "@/components/StatusPopover";
 import { fetchHealth, sendFeedback, streamChat } from "@/lib/api";
+import { toCopyableText } from "@/lib/openui/parser";
 import type { ChatMessageDTO, SourceDTO, UIMessage } from "@/lib/types";
 
 const MAX_HISTORY_MESSAGES = 8;
+
+function isTransientNetworkError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  if (err.name === "TypeError") return true;
+  return /network|failed to fetch|load failed|fetch/i.test(err.message);
+}
+
+function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function exportSessionToMarkdown(messages: UIMessage[]): void {
+  const lines: string[] = [
+    "# Aiko — DOST-SEI Scholarship Notes",
+    "",
+    `_Exported locally on ${new Date().toLocaleString()}_`,
+    "",
+  ];
+  for (const msg of messages) {
+    if (msg.isStreaming || msg.isError || !msg.content.trim()) continue;
+    if (msg.role === "user") {
+      lines.push(`## Q: ${msg.content.trim()}`, "");
+    } else {
+      lines.push(toCopyableText(msg.content).trim(), "");
+      const cited = (msg.sources ?? []).filter((s) => s.cited);
+      const refs = cited.length > 0 ? cited : (msg.sources ?? []).slice(0, 5);
+      if (refs.length > 0) {
+        lines.push("**Sources:**");
+        for (const s of refs) {
+          lines.push(`- [${s.index}] [${s.title} — ${s.section_path}](${s.url})`);
+        }
+        lines.push("");
+      }
+      lines.push("---", "");
+    }
+  }
+  const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `aiko-dost-sei-notes-${new Date().toISOString().slice(0, 10)}.md`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
 
 function createSessionId(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -77,6 +138,9 @@ export default function HomePage() {
   const pinnedToBottomRef = useRef<boolean>(true);
 
   const hasStarted = messages.length > 0;
+  const hasExportableReply = messages.some(
+    (m) => m.role === "assistant" && !m.isStreaming && !m.isError && m.content.trim().length > 0,
+  );
 
   // Clean up active stream on unmount
   useEffect(() => {
@@ -179,7 +243,7 @@ export default function HomePage() {
     setShowScrollDown(!isNearBottom && distanceFromBottom > 140);
   }
 
-  function handleNewChat() {
+  const handleNewChat = useCallback(() => {
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
     sessionIdRef.current = createSessionId();
@@ -193,28 +257,52 @@ export default function HomePage() {
     setDrawerValidCitations([]);
     setHighlightedSource(null);
     setHighlightedCluster([]);
-  }
+  }, []);
 
-  function handleStop() {
+  const handleStop = useCallback(() => {
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
     setIsSending(false);
     setMessages((prev) =>
       prev.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m)),
     );
-  }
+  }, []);
 
-  async function handleSubmit(questionText?: string) {
-    const trimmed = (questionText ?? input).trim();
+  // Keyboard shortcuts: Esc stops active stream; Ctrl/Cmd+Shift+O starts a fresh ephemeral chat
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        handleNewChat();
+        return;
+      }
+      if (e.key === "Escape" && isSending && !drawerOpen) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag !== "TEXTAREA" && tag !== "INPUT") {
+          e.preventDefault();
+          handleStop();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isSending, drawerOpen, handleNewChat, handleStop]);
+
+  async function runTurn(
+    prefixMessages: UIMessage[],
+    promptText: string,
+    options: { bypassCache?: boolean; existingUserMsg?: UIMessage } = {},
+  ) {
+    const trimmed = promptText.trim();
     if (!trimmed || isSending) return;
 
-    const history = buildSessionHistory(messages);
+    const history = buildSessionHistory(prefixMessages);
     const controller = new AbortController();
     abortControllerRef.current = controller;
     pinnedToBottomRef.current = true;
     setShowScrollDown(false);
 
-    const userMsg: UIMessage = {
+    const userMsg: UIMessage = options.existingUserMsg ?? {
       id: `u-${Date.now()}`,
       role: "user",
       content: trimmed,
@@ -228,105 +316,134 @@ export default function HomePage() {
       startedAt: Date.now(),
     };
 
-    setMessages((prev) => [...prev, userMsg, placeholder]);
-    setInput("");
+    setMessages([...prefixMessages, userMsg, placeholder]);
     setIsSending(true);
 
+    let receivedAnyEvent = false;
+    const handleStreamEvent = (event: Parameters<typeof streamChat>[0]["onEvent"] extends (e: infer E) => void ? E : never) => {
+      if (event.type === "meta" || event.type === "token" || event.type === "done") {
+        receivedAnyEvent = true;
+      }
+      if (event.type === "status") {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? { ...m, statusStage: event.stage, statusLabel: event.label }
+              : m,
+          ),
+        );
+      } else if (event.type === "meta") {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  traceId: event.trace_id,
+                  intent: event.intent,
+                  abstained: event.abstained,
+                  blockedReason: event.blocked_reason,
+                  model: event.model,
+                  resolvedQuery: event.resolved_query,
+                  academicYear: event.academic_year,
+                  retrievalMs: event.retrieval_ms,
+                  sources: event.sources,
+                }
+              : m,
+          ),
+        );
+        if (event.sources.length > 0) {
+          setDrawerSources(event.sources);
+          setDrawerValidCitations([]);
+          setHighlightedSource(null);
+          setHighlightedCluster([]);
+        }
+      } else if (event.type === "token") {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? { ...m, content: m.content + event.text }
+              : m,
+          ),
+        );
+      } else if (event.type === "reset") {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId ? { ...m, content: "" } : m,
+          ),
+        );
+      } else if (event.type === "done") {
+        const citedSet = new Set(event.valid_citations);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  content: event.answer || m.content,
+                  model: event.model || m.model,
+                  validCitations: event.valid_citations,
+                  sources: m.sources?.map((s) => ({
+                    ...s,
+                    cited: citedSet.has(s.index),
+                  })),
+                  totalMs: event.total_ms,
+                  isStreaming: false,
+                }
+              : m,
+          ),
+        );
+        setDrawerValidCitations(event.valid_citations);
+        setDrawerSources((prev) =>
+          prev.map((s) => ({ ...s, cited: citedSet.has(s.index) })),
+        );
+      } else if (event.type === "error") {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  content: event.message,
+                  isStreaming: false,
+                  isError: true,
+                }
+              : m,
+          ),
+        );
+      }
+    };
+
     try {
-      await streamChat({
-        question: trimmed,
-        history,
-        program: null,
-        sessionId: sessionIdRef.current,
-        signal: controller.signal,
-        onEvent: (event) => {
-          if (event.type === "status") {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId
-                  ? { ...m, statusStage: event.stage, statusLabel: event.label }
-                  : m,
-              ),
-            );
-          } else if (event.type === "meta") {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId
-                  ? {
-                      ...m,
-                      traceId: event.trace_id,
-                      intent: event.intent,
-                      abstained: event.abstained,
-                      blockedReason: event.blocked_reason,
-                      model: event.model,
-                      resolvedQuery: event.resolved_query,
-                      academicYear: event.academic_year,
-                      retrievalMs: event.retrieval_ms,
-                      sources: event.sources,
-                    }
-                  : m,
-              ),
-            );
-            if (event.sources.length > 0) {
-              setDrawerSources(event.sources);
-              setDrawerValidCitations([]);
-              setHighlightedSource(null);
-              setHighlightedCluster([]);
-            }
-          } else if (event.type === "token") {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId
-                  ? { ...m, content: m.content + event.text }
-                  : m,
-              ),
-            );
-          } else if (event.type === "reset") {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId ? { ...m, content: "" } : m,
-              ),
-            );
-          } else if (event.type === "done") {
-            const citedSet = new Set(event.valid_citations);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          await streamChat({
+            question: trimmed,
+            history,
+            program: null,
+            sessionId: sessionIdRef.current,
+            bypassCache: Boolean(options.bypassCache),
+            signal: controller.signal,
+            onEvent: handleStreamEvent,
+          });
+          break;
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          if (attempt === 0 && !receivedAnyEvent && isTransientNetworkError(err)) {
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantId
                   ? {
                       ...m,
-                      content: event.answer || m.content,
-                      model: event.model || m.model,
-                      validCitations: event.valid_citations,
-                      sources: m.sources?.map((s) => ({
-                        ...s,
-                        cited: citedSet.has(s.index),
-                      })),
-                      totalMs: event.total_ms,
-                      isStreaming: false,
+                      statusStage: "planning",
+                      statusLabel: "Waking up server & retrying…",
                     }
                   : m,
               ),
             );
-            setDrawerValidCitations(event.valid_citations);
-            setDrawerSources((prev) =>
-              prev.map((s) => ({ ...s, cited: citedSet.has(s.index) })),
-            );
-          } else if (event.type === "error") {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId
-                  ? {
-                      ...m,
-                      content: event.message,
-                      isStreaming: false,
-                      isError: true,
-                    }
-                  : m,
-              ),
-            );
+            await abortableDelay(1800, controller.signal);
+            continue;
           }
-        },
-      });
+          throw err;
+        }
+      }
     } catch (err) {
       if (controller.signal.aborted) {
         return;
@@ -351,6 +468,40 @@ export default function HomePage() {
         setIsSending(false);
       }
     }
+  }
+
+  async function handleSubmit(questionText?: string) {
+    const trimmed = (questionText ?? input).trim();
+    if (!trimmed || isSending) return;
+    setInput("");
+    await runTurn(messages, trimmed);
+  }
+
+  async function handleRetryMessage(assistantMsgId: string) {
+    if (isSending) return;
+    const idx = messages.findIndex((m) => m.id === assistantMsgId);
+    if (idx <= 0) return;
+    // Find the paired user turn directly preceding this assistant reply
+    let userIdx = idx - 1;
+    while (userIdx >= 0 && messages[userIdx].role !== "user") {
+      userIdx--;
+    }
+    if (userIdx < 0) return;
+    const targetAssistant = messages[idx];
+    const pairedUser = messages[userIdx];
+    const prefix = messages.slice(0, userIdx);
+    await runTurn(prefix, pairedUser.content, {
+      bypassCache: !targetAssistant.isError,
+      existingUserMsg: pairedUser,
+    });
+  }
+
+  async function handleEditMessage(userMsgId: string, newContent: string) {
+    if (isSending) return;
+    const idx = messages.findIndex((m) => m.id === userMsgId);
+    if (idx < 0) return;
+    const prefix = messages.slice(0, idx);
+    await runTurn(prefix, newContent, { bypassCache: false });
   }
 
   async function handleFeedback(msgId: string, traceId: string, vote: -1 | 1) {
@@ -385,24 +536,46 @@ export default function HomePage() {
         {/* Whisper-quiet floating status panel button (top-right) */}
         <StatusPopover />
 
-        {/* Whisper-quiet floating reset button — only appears once a thread exists */}
+        {/* Whisper-quiet floating session controls (top-left) — only appear once a thread exists */}
         <AnimatePresence>
           {hasStarted && (
-            <motion.button
-              type="button"
-              onClick={handleNewChat}
-              initial={{ opacity: 0, scale: 0.85 }}
-              animate={{ opacity: 0.4, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.85 }}
-              whileHover={{ opacity: 1, scale: 1.06 }}
-              whileTap={{ scale: 0.92 }}
+            <motion.div
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.9 }}
               transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-              className="fixed left-4 top-4 z-20 inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/80 text-slate-600 shadow-sm ring-1 ring-slate-200/70 backdrop-blur-md transition-colors hover:text-slate-950"
-              aria-label="New conversation"
-              title="New conversation"
+              className="fixed left-4 top-4 z-20 flex items-center gap-2"
             >
-              <Plus className="h-4 w-4" />
-            </motion.button>
+              <motion.button
+                type="button"
+                onClick={handleNewChat}
+                initial={{ opacity: 0.45 }}
+                animate={{ opacity: 0.45 }}
+                whileHover={{ opacity: 1, scale: 1.06 }}
+                whileTap={{ scale: 0.92 }}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/80 text-slate-600 shadow-sm ring-1 ring-slate-200/70 backdrop-blur-md transition-colors hover:text-slate-950"
+                aria-label="New conversation"
+                title="New conversation (Ctrl+Shift+O)"
+              >
+                <Plus className="h-4 w-4" />
+              </motion.button>
+
+              {hasExportableReply && (
+                <motion.button
+                  type="button"
+                  onClick={() => exportSessionToMarkdown(messages)}
+                  initial={{ opacity: 0, scale: 0.85 }}
+                  animate={{ opacity: 0.45, scale: 1 }}
+                  whileHover={{ opacity: 1, scale: 1.06 }}
+                  whileTap={{ scale: 0.92 }}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/80 text-slate-600 shadow-sm ring-1 ring-slate-200/70 backdrop-blur-md transition-colors hover:text-slate-950"
+                  aria-label="Export conversation as Markdown"
+                  title="Download session notes (.md)"
+                >
+                  <Download className="h-4 w-4" />
+                </motion.button>
+              )}
+            </motion.div>
           )}
         </AnimatePresence>
 
@@ -430,9 +603,12 @@ export default function HomePage() {
                     <ChatMessage
                       key={msg.id}
                       message={msg}
+                      isBusyGlobal={isSending}
                       onOpenSources={openSourcesForMessage}
                       onFeedback={handleFeedback}
                       onPromptSelect={(prompt) => void handleSubmit(prompt)}
+                      onRetry={(id) => void handleRetryMessage(id)}
+                      onEdit={(id, text) => void handleEditMessage(id, text)}
                     />
                   ))}
                 </div>
