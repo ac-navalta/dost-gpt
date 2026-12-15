@@ -7,7 +7,7 @@ from html import escape
 
 from dostgpt.retrieval.schemas import RetrievedChunk
 
-PROMPT_VERSION = "v3.0.0"
+PROMPT_VERSION = "v3.1.0"
 
 CHITCHAT_RESPONSE = (
     "Hello! I'm **DOST-GPT**, your AI guide for official **DOST-SEI scholarship programs** "
@@ -55,6 +55,12 @@ FORMATTING GUIDELINES:
 - Be comprehensive and actionable so students get complete guidance in one clear response.
 - Use clean `###` subheadings, bulleted/numbered steps with **bold** key numbers/terms, and
   Markdown tables for financial privileges or multi-program comparisons.
+- PLAIN TEXT & CLEAN MARKDOWN ONLY (NO LaTeX / NO RAW HTML): NEVER use LaTeX math syntax
+  (`$...$`, `$$...$$`, `\\(...\\)`, `\\text{}`, `\\times`, `\\ge`, `\\le`, `\\%`) or raw HTML tags
+  (`<br>`, `<br/>`, `<sup>`, `<b>`, `<i>`, `<p>`, `&nbsp;`). Write dimensions, inequalities,
+  percentages, and amounts in plain text or Unicode (e.g., `4.5 cm × 3.5 cm`, `1.8 in × 1.4 in`,
+  `≥ 83%`, `PHP 8,000/month`). Inside Markdown table cells, separate items with commas, semicolons,
+  or ` / ` instead of `<br>`.
 - Do NOT append a raw list of URLs at the bottom (the UI automatically renders interactive source
   cards linked to your inline `[1]`, `[2]` citations)."""
 
