@@ -264,10 +264,10 @@ def _call_llm_planner(prompt: str) -> _LLMPlanOutput:
         utility=True,
         config=types.GenerateContentConfig(
             system_instruction=_PLANNER_SYSTEM_PROMPT,
-            temperature=0.0,
             response_mime_type="application/json",
             response_schema=_LLMPlanOutput,
-            max_output_tokens=384,
+            max_output_tokens=2048,
+            thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL),
         ),
     )
     if not resp.text:

@@ -22,7 +22,20 @@ from tenacity import (
     wait_exponential_jitter,
 )
 
-from dostgpt.core.config import get_settings
+from dostgpt.core.config import ThinkingLevelName, get_settings
+
+__all__ = [
+    "EMBED_BATCH_SIZE",
+    "EmbeddingTaskType",
+    "ThinkingLevelName",
+    "build_http_client",
+    "embed_texts",
+    "generate_with_fallback",
+    "get_gemini_client",
+    "is_retryable_gemini_error",
+    "l2_normalize",
+    "stream_with_fallback",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +93,7 @@ _online_retry = retry(
 )
 
 
-def build_http_client(*, timeout_s: float = 45.0, force_ipv4: bool | None = None) -> httpx.Client:
+def build_http_client(*, timeout_s: float = 120.0, force_ipv4: bool | None = None) -> httpx.Client:
     """Build an httpx client with TCP connect retries and optional IPv4 binding (`0.0.0.0`)."""
     use_ipv4 = get_settings().gemini_force_ipv4 if force_ipv4 is None else force_ipv4
     transport = (
@@ -107,9 +120,9 @@ def get_gemini_client() -> genai.Client:
     return genai.Client(
         api_key=api_key,
         http_options=types.HttpOptions(
-            timeout=45_000,
+            timeout=120_000,
             retry_options=types.HttpRetryOptions(attempts=1),
-            httpx_client=build_http_client(timeout_s=45.0, force_ipv4=settings.gemini_force_ipv4),
+            httpx_client=build_http_client(timeout_s=120.0, force_ipv4=settings.gemini_force_ipv4),
         ),
     )
 
@@ -142,6 +155,69 @@ def _reset_circuit(model: str) -> None:
         _circuit_open_until.pop(model, None)
 
 
+def _adapt_config_for_model(
+    model: str,
+    config: types.GenerateContentConfig,
+) -> types.GenerateContentConfig:
+    """Clamp or strip `thinking_level` so failover across Gemini families never errors."""
+    thinking_cfg = config.thinking_config
+    if thinking_cfg is None or thinking_cfg.thinking_level is None:
+        return config
+
+    model_key = model.lower()
+    if model_key.startswith("gemini-2.5-"):
+        if thinking_cfg.thinking_budget is None and thinking_cfg.include_thoughts is None:
+            return config.model_copy(update={"thinking_config": None})
+        return config.model_copy(
+            update={"thinking_config": thinking_cfg.model_copy(update={"thinking_level": None})}
+        )
+
+    raw_level = thinking_cfg.thinking_level
+    level_val = (
+        raw_level.value.lower()
+        if isinstance(raw_level, types.ThinkingLevel)
+        else str(raw_level).lower()
+    )
+
+    if "gemini-helium" in model_key:
+        supported: tuple[str, ...] = ("minimal", "low", "medium", "high", "xhigh")
+    elif "gemini-4-hydrogen" in model_key or "gemini-4-neon" in model_key:
+        supported = ("low", "medium", "high", "xhigh")
+    elif (
+        "gemini-4-carbon" in model_key
+        or "gemini-3.8-flash" in model_key
+        or "gemini-3.1-pro" in model_key
+    ):
+        supported = ("low", "medium", "high")
+    elif (
+        "gemini-3.6-flash" in model_key
+        or "gemini-3.5-flash-lite" in model_key
+        or "gemini-3.1-flash-lite" in model_key
+        or "gemini-3-flash-preview" in model_key
+    ):
+        supported = ("minimal", "low", "medium", "high")
+    else:
+        return config
+
+    if level_val in supported:
+        return config
+
+    if level_val == "minimal" and "low" in supported:
+        clamped = "low"
+    elif level_val == "xhigh" and "high" in supported:
+        clamped = "high"
+    else:
+        return config
+
+    return config.model_copy(
+        update={
+            "thinking_config": thinking_cfg.model_copy(
+                update={"thinking_level": types.ThinkingLevel(clamped.upper())}
+            )
+        }
+    )
+
+
 def _model_chain(
     primary: str | None = None,
     fallbacks: Sequence[str] | None = None,
@@ -152,11 +228,13 @@ def _model_chain(
     first = (
         primary or (settings.gemini_utility_model if utility else settings.gemini_chat_model)
     ).strip()
-    configured_fallbacks = (
-        list(fallbacks)
-        if fallbacks is not None
-        else [m.strip() for m in settings.gemini_fallback_models.split(",") if m.strip()]
-    )
+    if fallbacks is not None:
+        configured_fallbacks = list(fallbacks)
+    else:
+        raw_fallbacks = (
+            settings.gemini_utility_fallback_models if utility else settings.gemini_fallback_models
+        )
+        configured_fallbacks = [m.strip() for m in raw_fallbacks.split(",") if m.strip()]
     ordered = list(dict.fromkeys([first, *configured_fallbacks]))
     healthy = [m for m in ordered if not _is_circuit_open(m)]
     unhealthy = [m for m in ordered if _is_circuit_open(m)]
@@ -188,7 +266,8 @@ def generate_with_fallback(
     last_exc: Exception | None = None
     for idx, model in enumerate(chain):
         try:
-            resp = _generate_once(model, contents, config)
+            effective_config = _adapt_config_for_model(model, config)
+            resp = _generate_once(model, contents, effective_config)
             _reset_circuit(model)
             return resp, model
         except Exception as exc:
@@ -224,12 +303,13 @@ def stream_with_fallback(
     chain = _model_chain(primary_model, utility=False)
     for idx, model in enumerate(chain):
         emitted_any = False
+        effective_config = _adapt_config_for_model(model, config)
         for attempt in range(2):
             try:
                 stream = get_gemini_client().models.generate_content_stream(
                     model=model,
                     contents=contents,
-                    config=config,
+                    config=effective_config,
                 )
                 for chunk in stream:
                     emitted_any = True
@@ -272,6 +352,16 @@ def l2_normalize(vector: Sequence[float]) -> list[float]:
     return [float(v) / norm for v in vector]
 
 
+def _is_embedding_v2(model: str) -> bool:
+    return "embedding-2" in model.lower()
+
+
+def _format_embedding_v2_text(text: str, task_type: EmbeddingTaskType) -> str:
+    if task_type == "RETRIEVAL_QUERY":
+        return f"task: search result | query: {text}"
+    return f"title: none | text: {text}"
+
+
 @gemini_retry
 def _embed_batch(
     batch: list[str],
@@ -280,13 +370,27 @@ def _embed_batch(
     task_type: EmbeddingTaskType,
     dimensions: int,
 ) -> list[list[float]]:
-    response = get_gemini_client().models.embed_content(
-        model=model,
-        contents=batch,
-        config=types.EmbedContentConfig(
+    if _is_embedding_v2(model):
+        # Wrap each text in its own Content so gemini-embedding-2 emits one vector per item
+        # instead of aggregating the entire batch into a single embedding.
+        contents: Any = [
+            types.Content(
+                parts=[types.Part.from_text(text=_format_embedding_v2_text(item, task_type))]
+            )
+            for item in batch
+        ]
+        embed_config = types.EmbedContentConfig(output_dimensionality=dimensions)
+    else:
+        contents = batch
+        embed_config = types.EmbedContentConfig(
             task_type=task_type,
             output_dimensionality=dimensions,
-        ),
+        )
+
+    response = get_gemini_client().models.embed_content(
+        model=model,
+        contents=contents,
+        config=embed_config,
     )
     if not response.embeddings:
         raise RuntimeError("Gemini embed_content returned no embeddings")
@@ -296,6 +400,10 @@ def _embed_batch(
         if item.values is None:
             raise RuntimeError("Gemini embedding item missing values")
         vectors.append(l2_normalize(item.values))
+    if len(vectors) != len(batch):
+        raise RuntimeError(
+            f"Gemini embed_content returned {len(vectors)} vectors for {len(batch)} inputs"
+        )
     return vectors
 
 

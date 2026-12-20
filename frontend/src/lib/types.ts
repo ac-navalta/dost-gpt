@@ -1,3 +1,5 @@
+export type ThinkingLevel = "minimal" | "low" | "medium" | "high" | "xhigh";
+
 export interface ChatMessageDTO {
   role: "user" | "assistant";
   content: string;

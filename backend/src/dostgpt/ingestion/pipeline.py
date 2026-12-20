@@ -7,10 +7,11 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from dostgpt.core.gemini import embed_texts
-from dostgpt.db.models import IngestionRun
+from dostgpt.db.models import Chunk, IngestionRun
 from dostgpt.db.repositories import ChunkInput, CorpusRepository
 from dostgpt.db.session import get_session
 from dostgpt.ingestion.chunker import chunk_markdown
@@ -198,3 +199,32 @@ def ingest_documents_batch(
             run_row.error_summary = "\n".join(error_messages) if error_messages else None
 
     return summary
+
+
+def reembed_corpus(
+    session: Session,
+    *,
+    embed_fn: EmbedFn = _default_document_embedder,
+) -> tuple[int, int]:
+    """Re-embed every stored Chunk (current and historical versions) in place.
+
+    Deduplicates identical `contextual_text` payloads before calling `embed_fn` so
+    reused chunks across SCD Type 2 versions are only embedded once.
+    Returns `(total_chunks_updated, unique_texts_embedded)`.
+    """
+    chunks = list(session.scalars(select(Chunk).order_by(Chunk.id)).all())
+    if not chunks:
+        return 0, 0
+
+    unique_texts = list(dict.fromkeys(c.contextual_text for c in chunks))
+    vectors = embed_fn(unique_texts)
+    if len(vectors) != len(unique_texts):
+        raise RuntimeError(
+            f"Embedder returned {len(vectors)} vectors for {len(unique_texts)} unique chunk texts"
+        )
+
+    vec_by_text = dict(zip(unique_texts, vectors, strict=True))
+    for chunk in chunks:
+        chunk.embedding = vec_by_text[chunk.contextual_text]
+    session.flush()
+    return len(chunks), len(unique_texts)

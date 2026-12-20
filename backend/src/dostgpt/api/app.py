@@ -248,6 +248,7 @@ def create_app() -> FastAPI:
                     req.question,
                     history=req.history,
                     explicit_program=req.program,
+                    thinking_level=req.thinking_level,
                     bypass_cache=req.bypass_cache,
                 )
         except Exception as exc:
@@ -314,6 +315,7 @@ def create_app() -> FastAPI:
                         req.question,
                         history=req.history,
                         explicit_program=req.program,
+                        thinking_level=req.thinking_level,
                         bypass_cache=req.bypass_cache,
                     ):
                         etype = str(event.get("type", "message"))

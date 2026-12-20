@@ -5,6 +5,7 @@ import type {
   ProgramInfo,
   StreamEvent,
   TelemetrySummaryResponse,
+  ThinkingLevel,
 } from "./types";
 
 const API_BASE = (
@@ -58,6 +59,7 @@ export async function streamChat(params: {
   history: ChatMessageDTO[];
   program: string | null;
   sessionId: string;
+  thinkingLevel?: ThinkingLevel;
   bypassCache?: boolean;
   onEvent: (event: StreamEvent) => void;
   signal?: AbortSignal;
@@ -71,6 +73,7 @@ export async function streamChat(params: {
       program: params.program,
       session_id: params.sessionId,
       bypass_cache: Boolean(params.bypassCache),
+      ...(params.thinkingLevel ? { thinking_level: params.thinkingLevel } : {}),
     }),
     signal: params.signal,
   });

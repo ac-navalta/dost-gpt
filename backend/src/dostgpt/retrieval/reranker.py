@@ -91,10 +91,10 @@ def _call_gemini_reranker(prompt: str) -> _RerankResponse:
         utility=True,
         config=types.GenerateContentConfig(
             system_instruction=_RERANK_SYSTEM_PROMPT,
-            temperature=0.0,
             response_mime_type="application/json",
             response_schema=_RerankResponse,
-            max_output_tokens=1024,
+            max_output_tokens=4096,
+            thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL),
         ),
     )
     if not response.text:

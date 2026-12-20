@@ -214,7 +214,10 @@ def _transcribe_scanned_pdf(pdf_bytes: bytes, *, title: str = "") -> str:
             types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
             prompt,
         ],
-        config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=8192),
+        config=types.GenerateContentConfig(
+            max_output_tokens=32768,
+            thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.MEDIUM),
+        ),
     )
     return resp.text or ""
 

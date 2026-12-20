@@ -10,9 +10,17 @@ import { SourceDrawer } from "@/components/SourceDrawer";
 import { StatusPopover } from "@/components/StatusPopover";
 import { fetchHealth, sendFeedback, streamChat } from "@/lib/api";
 import { toCopyableText } from "@/lib/openui/parser";
-import type { ChatMessageDTO, SourceDTO, UIMessage } from "@/lib/types";
+import type { ChatMessageDTO, SourceDTO, ThinkingLevel, UIMessage } from "@/lib/types";
 
 const MAX_HISTORY_MESSAGES = 8;
+const THINKING_STORAGE_KEY = "aiko:thinking_level";
+const VALID_THINKING_LEVELS: ReadonlySet<ThinkingLevel> = new Set([
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+]);
 
 function isTransientNetworkError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
@@ -146,6 +154,7 @@ export default function HomePage() {
   const [input, setInput] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [showScrollDown, setShowScrollDown] = useState(false);
+  const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>("medium");
 
   const [drawerSources, setDrawerSources] = useState<SourceDTO[]>([]);
   const [drawerValidCitations, setDrawerValidCitations] = useState<number[]>(
@@ -175,6 +184,29 @@ export default function HomePage() {
     return () => {
       abortControllerRef.current?.abort();
     };
+  }, []);
+
+  // Hydrate persisted thinking effort level safely on the client
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const saved = window.localStorage.getItem(THINKING_STORAGE_KEY) as ThinkingLevel | null;
+      if (saved && VALID_THINKING_LEVELS.has(saved)) {
+        setThinkingLevel(saved);
+      }
+    } catch {
+      // Ignore storage access errors in restricted browser contexts
+    }
+  }, []);
+
+  const handleThinkingLevelChange = useCallback((next: ThinkingLevel) => {
+    setThinkingLevel(next);
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(THINKING_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage access errors in restricted browser contexts
+    }
   }, []);
 
   // Support stateless shareable ?q= links by prefilling the composer (never auto-submitting)
@@ -467,6 +499,7 @@ export default function HomePage() {
             history,
             program: null,
             sessionId: sessionIdRef.current,
+            thinkingLevel,
             bypassCache: Boolean(options.bypassCache),
             signal: controller.signal,
             onEvent: handleStreamEvent,
@@ -802,6 +835,8 @@ export default function HomePage() {
                 onSubmit={() => void handleSubmit()}
                 onStop={handleStop}
                 isSending={isSending}
+                thinkingLevel={thinkingLevel}
+                onThinkingLevelChange={handleThinkingLevelChange}
                 placeholder={
                   hasStarted ? "Reply to Aiko..." : "Ask Aiko anything..."
                 }
