@@ -105,10 +105,10 @@ def _judge_answer(
         utility=True,
         config=types.GenerateContentConfig(
             system_instruction=_JUDGE_SYSTEM,
-            temperature=0.0,
             response_mime_type="application/json",
             response_schema=_JudgeVerdict,
-            max_output_tokens=512,
+            max_output_tokens=2048,
+            thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW),
         ),
     )
     if not resp.text:

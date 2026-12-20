@@ -342,3 +342,241 @@ def test_chitchat_response_distinguishes_thanks_farewells_and_greetings() -> Non
 
     hi_en = get_chitchat_response("en", "Hello!")
     assert "Aiko" in hi_en
+
+
+def test_adapt_config_for_model_clamps_and_strips_thinking_levels() -> None:
+    from google.genai import types
+
+    from dostgpt.core.gemini import _adapt_config_for_model
+
+    def _cfg(
+        level: types.ThinkingLevel,
+        *,
+        include_thoughts: bool | None = None,
+    ) -> types.GenerateContentConfig:
+        return types.GenerateContentConfig(
+            max_output_tokens=32768,
+            thinking_config=types.ThinkingConfig(
+                thinking_level=level,
+                include_thoughts=include_thoughts,
+            ),
+        )
+
+    # Helium supports all 5 thinking levels natively
+    for lvl in (
+        types.ThinkingLevel.MINIMAL,
+        types.ThinkingLevel.LOW,
+        types.ThinkingLevel.MEDIUM,
+        types.ThinkingLevel.HIGH,
+        types.ThinkingLevel.XHIGH,
+    ):
+        adapted = _adapt_config_for_model("gemini-helium", _cfg(lvl))
+        assert adapted.thinking_config is not None
+        assert adapted.thinking_config.thinking_level == lvl
+
+    # Hydrogen clamps minimal -> low, preserves xhigh
+    h_min = _adapt_config_for_model("gemini-4-hydrogen", _cfg(types.ThinkingLevel.MINIMAL))
+    assert h_min.thinking_config is not None
+    assert h_min.thinking_config.thinking_level == types.ThinkingLevel.LOW
+    h_xhigh = _adapt_config_for_model("gemini-4-hydrogen", _cfg(types.ThinkingLevel.XHIGH))
+    assert h_xhigh.thinking_config is not None
+    assert h_xhigh.thinking_config.thinking_level == types.ThinkingLevel.XHIGH
+
+    # 3.8 Flash clamps both minimal -> low and xhigh -> high
+    f_min = _adapt_config_for_model("gemini-3.8-flash", _cfg(types.ThinkingLevel.MINIMAL))
+    assert f_min.thinking_config is not None
+    assert f_min.thinking_config.thinking_level == types.ThinkingLevel.LOW
+    f_xhigh = _adapt_config_for_model("gemini-3.8-flash", _cfg(types.ThinkingLevel.XHIGH))
+    assert f_xhigh.thinking_config is not None
+    assert f_xhigh.thinking_config.thinking_level == types.ThinkingLevel.HIGH
+
+    # Flash-Lite models support minimal..high and clamp xhigh -> high
+    for lite in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite"):
+        l_xhigh = _adapt_config_for_model(lite, _cfg(types.ThinkingLevel.XHIGH))
+        assert l_xhigh.thinking_config is not None
+        assert l_xhigh.thinking_config.thinking_level == types.ThinkingLevel.HIGH
+        l_min = _adapt_config_for_model(lite, _cfg(types.ThinkingLevel.MINIMAL))
+        assert l_min.thinking_config is not None
+        assert l_min.thinking_config.thinking_level == types.ThinkingLevel.MINIMAL
+
+    # Legacy 2.5 models strip thinking_level cleanly
+    legacy = _adapt_config_for_model("gemini-2.5-flash-lite", _cfg(types.ThinkingLevel.MEDIUM))
+    assert legacy.thinking_config is None
+    legacy_keep = _adapt_config_for_model(
+        "gemini-2.5-flash-lite",
+        _cfg(types.ThinkingLevel.MEDIUM, include_thoughts=True),
+    )
+    assert legacy_keep.thinking_config is not None
+    assert legacy_keep.thinking_config.thinking_level is None
+    assert legacy_keep.thinking_config.include_thoughts is True
+
+
+def test_model_chain_separates_chat_and_utility_fallbacks() -> None:
+    from dostgpt.core.config import get_settings
+    from dostgpt.core.gemini import _model_chain
+
+    get_settings.cache_clear()
+    try:
+        chat_chain = _model_chain(utility=False)
+        assert chat_chain == [
+            "gemini-helium",
+            "gemini-4-hydrogen",
+            "gemini-3.8-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+        ]
+        utility_chain = _model_chain(utility=True)
+        assert utility_chain == [
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-3.8-flash",
+            "gemini-helium",
+        ]
+    finally:
+        get_settings.cache_clear()
+
+
+def test_embed_texts_formats_embedding_2_batches_and_preserves_001_compat() -> None:
+    from types import SimpleNamespace
+    from typing import Any
+
+    import pytest
+    from google.genai import types
+
+    import dostgpt.core.config as config_mod
+    import dostgpt.core.gemini as gemini_mod
+
+    captured: list[dict[str, Any]] = []
+
+    class _FakeModels:
+        def embed_content(
+            self,
+            *,
+            model: str,
+            contents: Any,
+            config: types.EmbedContentConfig,
+        ) -> Any:
+            captured.append({"model": model, "contents": contents, "config": config})
+            count = len(contents) if isinstance(contents, list) else 1
+            return SimpleNamespace(
+                embeddings=[SimpleNamespace(values=[3.0, 4.0] + [0.0] * 766) for _ in range(count)]
+            )
+
+    fake_client = SimpleNamespace(models=_FakeModels())
+    mp = pytest.MonkeyPatch()
+    mp.setattr(gemini_mod, "get_gemini_client", lambda: fake_client)
+
+    try:
+        # gemini-embedding-2: list[Content], task prefixes in text, task_type omitted
+        mp.setattr(
+            gemini_mod,
+            "get_settings",
+            lambda: config_mod.Settings(
+                gemini_embed_model="gemini-embedding-2",
+                embedding_dimensions=768,
+            ),
+        )
+        doc_vecs = gemini_mod.embed_texts(["alpha", "beta"], task_type="RETRIEVAL_DOCUMENT")
+        assert len(doc_vecs) == 2
+        doc_call = captured[-1]
+        assert doc_call["model"] == "gemini-embedding-2"
+        assert isinstance(doc_call["contents"], list)
+        assert all(isinstance(c, types.Content) for c in doc_call["contents"])
+        assert doc_call["contents"][0].parts is not None
+        assert doc_call["contents"][1].parts is not None
+        assert doc_call["contents"][0].parts[0].text == "title: none | text: alpha"
+        assert doc_call["contents"][1].parts[0].text == "title: none | text: beta"
+        assert doc_call["config"].task_type is None
+        assert doc_call["config"].output_dimensionality == 768
+
+        q_vecs = gemini_mod.embed_texts(["stipend amount"], task_type="RETRIEVAL_QUERY")
+        assert len(q_vecs) == 1
+        q_call = captured[-1]
+        assert isinstance(q_call["contents"], list)
+        assert len(q_call["contents"]) == 1
+        assert isinstance(q_call["contents"][0], types.Content)
+        assert q_call["contents"][0].parts is not None
+        assert q_call["contents"][0].parts[0].text == "task: search result | query: stipend amount"
+        assert q_call["config"].task_type is None
+        assert q_call["config"].output_dimensionality == 768
+
+        # Backward compatibility for gemini-embedding-001
+        mp.setattr(
+            gemini_mod,
+            "get_settings",
+            lambda: config_mod.Settings(
+                gemini_embed_model="gemini-embedding-001",
+                embedding_dimensions=768,
+            ),
+        )
+        legacy_vecs = gemini_mod.embed_texts(["stipend amount"], task_type="RETRIEVAL_QUERY")
+        assert len(legacy_vecs) == 1
+        legacy_call = captured[-1]
+        assert legacy_call["model"] == "gemini-embedding-001"
+        assert legacy_call["contents"] == ["stipend amount"]
+        assert legacy_call["config"].task_type == "RETRIEVAL_QUERY"
+        assert legacy_call["config"].output_dimensionality == 768
+    finally:
+        mp.undo()
+        config_mod.get_settings.cache_clear()
+
+
+def test_generation_omits_temperature_and_passes_thinking_level() -> None:
+    from types import SimpleNamespace
+    from typing import Any
+
+    import pytest
+    from google.genai import types
+
+    import dostgpt.generation.llm as llm_mod
+    from dostgpt.core.config import get_settings
+
+    recorded: list[types.GenerateContentConfig] = []
+
+    def _fake_generate(*, contents: Any, config: types.GenerateContentConfig, **_k: Any) -> Any:
+        _ = contents
+        recorded.append(config)
+        return (
+            SimpleNamespace(
+                text="Hello scholar.",
+                usage_metadata=SimpleNamespace(prompt_token_count=10, candidates_token_count=3),
+            ),
+            "gemini-helium",
+        )
+
+    def _fake_stream(*, contents: Any, config: types.GenerateContentConfig, **_k: Any) -> Any:
+        _ = contents
+        recorded.append(config)
+        yield (
+            SimpleNamespace(
+                text="Hello.",
+                usage_metadata=SimpleNamespace(prompt_token_count=10, candidates_token_count=2),
+            ),
+            "gemini-helium",
+        )
+
+    mp = pytest.MonkeyPatch()
+    mp.setattr(llm_mod, "generate_with_fallback", _fake_generate)
+    mp.setattr(llm_mod, "stream_with_fallback", _fake_stream)
+    get_settings.cache_clear()
+    try:
+        llm_mod.generate_answer(
+            system_instruction="Be concise.",
+            question="Hi",
+            thinking_level="xhigh",
+        )
+        list(llm_mod.stream_answer(system_instruction="Be concise.", question="Hi"))
+        assert len(recorded) == 2
+        sync_cfg, stream_cfg = recorded
+        assert sync_cfg.temperature is None
+        assert (sync_cfg.max_output_tokens or 0) >= 32768
+        assert sync_cfg.thinking_config is not None
+        assert sync_cfg.thinking_config.thinking_level == types.ThinkingLevel.XHIGH
+
+        assert stream_cfg.temperature is None
+        assert (stream_cfg.max_output_tokens or 0) >= 32768
+        assert stream_cfg.thinking_config is not None
+        assert stream_cfg.thinking_config.thinking_level == types.ThinkingLevel.MEDIUM
+    finally:
+        mp.undo()
+        get_settings.cache_clear()

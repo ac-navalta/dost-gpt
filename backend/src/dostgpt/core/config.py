@@ -2,9 +2,12 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ThinkingLevelName = Literal["minimal", "low", "medium", "high", "xhigh"]
 
 # Repo root is four levels above backend/src/dostgpt/core/config.py
 _REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -27,13 +30,18 @@ class Settings(BaseSettings):
 
     # --- Gemini API (Free-Tier Quota-Aware Multi-Model Routing) ---
     google_api_key: str = ""
-    # Primary chat model (note: gemini-4-hydrogen is capped at 20 RPD on Free Tier;
-    # failover chain automatically routes to Flash-Lite models on 429/503 spikes).
-    gemini_chat_model: str = "gemini-4-hydrogen"
+    # Primary chat model (Gemini Helium supports minimal..xhigh thinking on Free Tier;
+    # chat failover chain routes to Hydrogen / 3.8 Flash / Flash-Lite on 429/503 spikes).
+    gemini_chat_model: str = "gemini-helium"
+    gemini_chat_thinking_level: ThinkingLevelName = "medium"
     gemini_utility_model: str = "gemini-3.5-flash-lite"
     gemini_fallback_models: str = (
-        "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-2.5-flash-lite"
+        "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
     )
+    gemini_utility_fallback_models: str = "gemini-3.1-flash-lite,gemini-3.8-flash,gemini-helium"
+    # Default to gemini-embedding-001 (Free Tier compatible, supported through May 14, 2028).
+    # gemini-embedding-2 is supported via GEMINI_EMBED_MODEL override + `--reembed`, subject to
+    # eligible billing/region access.
     gemini_embed_model: str = "gemini-embedding-001"
     embedding_dimensions: int = Field(default=768, ge=128, le=3072)
     # Bind outbound HTTP sockets to 0.0.0.0 (IPv4) to prevent Windows dual-stack WinError 10051

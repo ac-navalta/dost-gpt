@@ -168,3 +168,103 @@ def test_pdf_layout_corruption_detector_and_table_safe_br() -> None:
     assert cleaned.splitlines()[0] == "|1; Engr. Albert G. Mariño|Chairperson|"
     assert cleaned.splitlines()[1] == "Prose line 1"
     assert cleaned.splitlines()[2] == "Prose line 2"
+
+
+def test_reembed_corpus_updates_all_versions_and_deduplicates_texts(db_session: Session) -> None:
+    from sqlalchemy import select
+
+    from dostgpt.db.models import Chunk, DocumentVersion
+    from dostgpt.db.repositories import ChunkInput, CorpusRepository
+    from dostgpt.ingestion.pipeline import reembed_corpus
+
+    repo = CorpusRepository(db_session)
+    doc = repo.upsert_document(
+        url=f"https://ugs.science-scholarships.ph/test-reembed/{uuid.uuid4()}",
+        program="ugs",
+        program_name="UGS",
+        doc_type="page",
+        title="Reembed Test",
+    )
+    shared_text = f"shared-reembed-text-{uuid.uuid4()}"
+    unique_v2_text = f"unique-v2-text-{uuid.uuid4()}"
+    old_vec = [1.0] + [0.0] * (EMBEDDING_DIM - 1)
+    new_vec_a = [0.0, 1.0] + [0.0] * (EMBEDDING_DIM - 2)
+    new_vec_b = [0.0, 0.0, 1.0] + [0.0] * (EMBEDDING_DIM - 3)
+
+    v1, _ = repo.publish_new_version(
+        document_id=doc.id,
+        content_hash="a" * 64,
+        raw_markdown="v1",
+        academic_year="2025-2026",
+        chunks=[
+            ChunkInput(
+                chunk_index=0,
+                section_path="Sec",
+                content="shared",
+                contextual_text=shared_text,
+                chunk_hash=uuid.uuid4().hex * 2,
+                token_count=4,
+                embedding=old_vec,
+            )
+        ],
+    )
+    v2, _ = repo.publish_new_version(
+        document_id=doc.id,
+        content_hash="b" * 64,
+        raw_markdown="v2",
+        academic_year="2026-2027",
+        chunks=[
+            ChunkInput(
+                chunk_index=0,
+                section_path="Sec",
+                content="shared",
+                contextual_text=shared_text,
+                chunk_hash=uuid.uuid4().hex * 2,
+                token_count=4,
+                embedding=old_vec,
+            ),
+            ChunkInput(
+                chunk_index=1,
+                section_path="Sec2",
+                content="unique",
+                contextual_text=unique_v2_text,
+                chunk_hash=uuid.uuid4().hex * 2,
+                token_count=4,
+                embedding=old_vec,
+            ),
+        ],
+    )
+
+    seen_batches: list[list[str]] = []
+
+    def fake_embedder(texts: Sequence[str]) -> list[list[float]]:
+        seen_batches.append(list(texts))
+        out: list[list[float]] = []
+        for t in texts:
+            if t == shared_text:
+                out.append(new_vec_a)
+            elif t == unique_v2_text:
+                out.append(new_vec_b)
+            else:
+                out.append(old_vec)
+        return out
+
+    total_chunks, unique_count = reembed_corpus(db_session, embed_fn=fake_embedder)
+    assert total_chunks >= 3
+    assert len(seen_batches) == 1
+    assert seen_batches[0].count(shared_text) == 1
+    assert seen_batches[0].count(unique_v2_text) == 1
+    assert unique_count == len(seen_batches[0])
+
+    db_session.expire_all()
+    test_chunks = list(
+        db_session.scalars(
+            select(Chunk)
+            .join(DocumentVersion, Chunk.document_version_id == DocumentVersion.id)
+            .where(DocumentVersion.id.in_([v1.id, v2.id]))
+        ).all()
+    )
+    assert len(test_chunks) == 3
+    for c in test_chunks:
+        expected = new_vec_a if c.contextual_text == shared_text else new_vec_b
+        assert [float(x) for x in c.embedding][:3] == pytest.approx(expected[:3])

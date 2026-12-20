@@ -152,6 +152,59 @@
   background-color: rgba(100, 116, 139, 0.45);
 }
 
+/* 5-step Thinking Effort range slider */
+.thinking-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 9999px;
+  outline: none;
+}
+
+.thinking-slider:focus-visible {
+  box-shadow: 0 0 0 3px rgba(0, 172, 235, 0.2);
+}
+
+.thinking-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid #00aceb;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16);
+  cursor: pointer;
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+
+.thinking-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+  box-shadow: 0 3px 8px rgba(0, 172, 235, 0.3);
+}
+
+.thinking-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid #00aceb;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16);
+  cursor: pointer;
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+
+.thinking-slider::-moz-range-thumb:hover {
+  transform: scale(1.12);
+  box-shadow: 0 3px 8px rgba(0, 172, 235, 0.3);
+}
+
+.thinking-slider::-moz-range-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: transparent;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .stream-token,
   .stream-block,

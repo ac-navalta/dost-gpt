@@ -10,7 +10,7 @@ In v2, lexical BM25 was rebuilt in memory from disk on startup and merged with d
 
 ## Decision
 1. **Two-Leg Database-Native Hybrid Search (PostgreSQL):**
-   - **Dense leg:** `pgvector` HNSW cosine similarity over L2-normalized 768-dim `gemini-embedding-001` vectors (`task_type="RETRIEVAL_QUERY"`).
+   - **Dense leg:** `pgvector` HNSW cosine similarity over L2-normalized 768-dim `gemini-embedding-001` vectors (`task_type="RETRIEVAL_QUERY"`); `gemini-embedding-2` (task-prefixed asymmetric retrieval) is also supported via `GEMINI_EMBED_MODEL` override and `cli --reembed`.
    - **Sparse leg:** PostgreSQL native `tsvector` + GIN inverted index using a relaxed OR/phrase `tsquery` ranked via `ts_rank_cd(..., 32)` so natural-language questions do not suffer 0-hit strict-AND collapse.
    - **Push-Down Metadata & Temporal Filtering:** Both legs enforce `WHERE dv.is_current = true` by default (or explicit `academic_year` / `program` filters) inside SQL *before* ranking.
 2. **Rank-Based Fusion (Reciprocal Rank Fusion, $k=60$):**

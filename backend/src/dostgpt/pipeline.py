@@ -11,7 +11,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from dostgpt.core.config import get_settings
+from dostgpt.core.config import ThinkingLevelName, get_settings
 from dostgpt.core.gemini import is_retryable_gemini_error
 from dostgpt.generation.llm import generate_answer, stream_answer
 from dostgpt.generation.prompts import (
@@ -45,7 +45,7 @@ from dostgpt.retrieval.search import (
 logger = logging.getLogger(__name__)
 
 # Bounded TTL cache for verified single-turn FAQ responses (protects free-tier quota & slashes TTFT)
-_FAQ_CACHE: TTLCache[tuple[str, str], RAGResponse] = TTLCache(maxsize=128, ttl_seconds=600.0)
+_FAQ_CACHE: TTLCache[tuple[str, str, str], RAGResponse] = TTLCache(maxsize=128, ttl_seconds=600.0)
 
 
 def clear_response_cache() -> None:
@@ -53,9 +53,13 @@ def clear_response_cache() -> None:
     _FAQ_CACHE.clear()
 
 
-def _faq_cache_key(sanitized_query: str, explicit_program: str | None) -> tuple[str, str]:
+def _faq_cache_key(
+    sanitized_query: str,
+    explicit_program: str | None,
+    thinking_level: str,
+) -> tuple[str, str, str]:
     normalized = " ".join(sanitized_query.strip().lower().split())
-    return (normalized, (explicit_program or "").strip().lower())
+    return (normalized, (explicit_program or "").strip().lower(), thinking_level.strip().lower())
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,6 +262,7 @@ def answer_question(
     *,
     history: Sequence[ChatMessage] = (),
     explicit_program: str | None = None,
+    thinking_level: ThinkingLevelName | None = None,
     use_llm_planner: bool = True,
     bypass_cache: bool = False,
     embed_query_fn: QueryEmbedFn = default_query_embedder,
@@ -266,6 +271,7 @@ def answer_question(
     t_start = time.perf_counter()
     trace_id = str(uuid.uuid4())
     settings = get_settings()
+    effective_thinking: ThinkingLevelName = thinking_level or settings.gemini_chat_thinking_level
 
     # 1. Deterministic Input Guardrails
     guard = check_input(question)
@@ -289,7 +295,7 @@ def answer_question(
     cache_eligible = (
         not clean_history and use_llm_planner and embed_query_fn is default_query_embedder
     )
-    cache_key = _faq_cache_key(guard.sanitized_query, explicit_program)
+    cache_key = _faq_cache_key(guard.sanitized_query, explicit_program, effective_thinking)
     if cache_eligible and not bypass_cache:
         cached = _FAQ_CACHE.get(cache_key)
         if cached is not None:
@@ -387,7 +393,7 @@ def answer_question(
             total_ms=round((time.perf_counter() - t_start) * 1000, 1),
         )
 
-    # 5. Grounded Generation (Gemini 4 Hydrogen) + Citation Verification
+    # 5. Grounded Generation (Gemini Helium) + Citation Verification
     system_instruction = build_system_instruction(
         retrieval.chunks,
         response_language=response_language,
@@ -398,6 +404,7 @@ def answer_question(
         system_instruction=system_instruction,
         question=guard.sanitized_query,
         history=clean_history,
+        thinking_level=effective_thinking,
     )
     cit_report = verify_citations(gen.text, num_sources=len(retrieval.chunks))
     sources = _to_source_citations(retrieval.chunks, cited_indices=set(cit_report.valid_citations))
@@ -433,6 +440,7 @@ def stream_question(
     *,
     history: Sequence[ChatMessage] = (),
     explicit_program: str | None = None,
+    thinking_level: ThinkingLevelName | None = None,
     use_llm_planner: bool = True,
     bypass_cache: bool = False,
     embed_query_fn: QueryEmbedFn = default_query_embedder,
@@ -441,6 +449,7 @@ def stream_question(
     t_start = time.perf_counter()
     trace_id = str(uuid.uuid4())
     settings = get_settings()
+    effective_thinking: ThinkingLevelName = thinking_level or settings.gemini_chat_thinking_level
 
     guard = check_input(question)
     if not guard.allowed:
@@ -475,7 +484,7 @@ def stream_question(
     cache_eligible = (
         not clean_history and use_llm_planner and embed_query_fn is default_query_embedder
     )
-    cache_key = _faq_cache_key(guard.sanitized_query, explicit_program)
+    cache_key = _faq_cache_key(guard.sanitized_query, explicit_program, effective_thinking)
     if cache_eligible and not bypass_cache:
         cached = _FAQ_CACHE.get(cache_key)
         if cached is not None:
@@ -626,6 +635,7 @@ def stream_question(
             system_instruction=system_instruction,
             question=guard.sanitized_query,
             history=clean_history,
+            thinking_level=effective_thinking,
         ):
             actual_model = served_model
             if delta:
@@ -648,6 +658,7 @@ def stream_question(
             system_instruction=system_instruction,
             question=guard.sanitized_query,
             history=clean_history,
+            thinking_level=effective_thinking,
         )
         if parts:
             yield {"type": "reset"}

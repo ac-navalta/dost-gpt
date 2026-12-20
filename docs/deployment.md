@@ -38,7 +38,9 @@ Follow these 4 steps to ship DOST-GPT v3 live at **$0/month (no billing card req
 4. Add **Environment Variables**:
    - `DATABASE_URL` = your Neon `postgresql+psycopg://...` URL
    - `GOOGLE_API_KEY` = your Google AI Studio Gemini API key
-   - `GEMINI_CHAT_MODEL` = `gemini-4-hydrogen`
+   - `GEMINI_CHAT_MODEL` = `gemini-helium`
+   - `GEMINI_CHAT_THINKING_LEVEL` = `medium` *(default; users can adjust per session in the UI slider)*
+   - `GEMINI_EMBED_MODEL` = `gemini-embedding-001` *(default; Free Tier compatible and supported through May 14, 2028. To opt into `gemini-embedding-2` on an eligible billing account/region, set `GEMINI_EMBED_MODEL=gemini-embedding-2` and run `uv --directory backend run python -m dostgpt.ingestion.cli --reembed` with Neon's `DATABASE_URL` once to re-embed stored chunks and rebuild the HNSW index)*
    - `CORS_ORIGINS` = `https://<your-app>.vercel.app` *(set to `http://localhost:3000` initially, then update after Step 3)*
 5. Verify live health at `https://<your-service>.onrender.com/api/v1/health`.
 

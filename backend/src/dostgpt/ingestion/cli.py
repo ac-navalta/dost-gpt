@@ -8,10 +8,14 @@ import re
 import sys
 from pathlib import Path
 
+from sqlalchemy import text
+
+from dostgpt.core.config import get_settings
 from dostgpt.core.logging import configure_logging
+from dostgpt.db.session import get_session
 from dostgpt.ingestion.crawler import crawl_sites
 from dostgpt.ingestion.extractor import extract_asset
-from dostgpt.ingestion.pipeline import ingest_documents_batch
+from dostgpt.ingestion.pipeline import ingest_documents_batch, reembed_corpus
 from dostgpt.ingestion.schemas import ExtractedDocument
 from dostgpt.ingestion.sites import SITES, SITES_BY_KEY
 
@@ -47,6 +51,14 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Optional directory to save extracted Markdown files for human quality inspection.",
+    )
+    parser.add_argument(
+        "--reembed",
+        action="store_true",
+        help=(
+            "Re-embed all stored chunks in Postgres with the configured GEMINI_EMBED_MODEL "
+            "without re-crawling, then rebuild the HNSW vector index."
+        ),
     )
     return parser
 
@@ -86,6 +98,21 @@ def _dedupe_superseded_pdfs(docs: list[ExtractedDocument]) -> list[ExtractedDocu
 def main(argv: list[str] | None = None) -> int:
     configure_logging()
     args = build_parser().parse_args(argv)
+
+    if args.reembed:
+        model = get_settings().gemini_embed_model
+        logger.info("Re-embedding all stored chunks with '%s'...", model)
+        with get_session() as session:
+            total_chunks, unique_texts = reembed_corpus(session)
+        with get_session() as session:
+            session.execute(text("REINDEX INDEX ix_chunks_embedding_hnsw"))
+        logger.info(
+            "Re-embed complete (%s): chunks_updated=%d unique_texts_embedded=%d (HNSW rebuilt)",
+            model,
+            total_chunks,
+            unique_texts,
+        )
+        return 0
 
     selected_sites = tuple(SITES_BY_KEY[k] for k in args.sites) if args.sites else SITES
     logger.info(

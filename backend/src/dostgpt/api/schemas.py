@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from dostgpt.core.config import ThinkingLevelName
 from dostgpt.orchestration.schemas import ChatMessage
 
 
@@ -21,6 +22,13 @@ class ChatRequest(BaseModel):
     bypass_cache: bool = Field(
         default=False,
         description="When true (e.g. user clicked Regenerate), skip the single-turn FAQ cache.",
+    )
+    thinking_level: ThinkingLevelName | None = Field(
+        default=None,
+        description=(
+            "Optional Gemini thinking effort level "
+            "('minimal' | 'low' | 'medium' | 'high' | 'xhigh')."
+        ),
     )
 
 

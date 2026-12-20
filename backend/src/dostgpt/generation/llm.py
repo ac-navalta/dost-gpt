@@ -1,4 +1,4 @@
-"""Gemini 4 Hydrogen generation client supporting synchronous and SSE streaming modes."""
+"""Gemini generation client supporting synchronous and SSE streaming modes."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from google.genai import types
 
-from dostgpt.core.config import get_settings
+from dostgpt.core.config import ThinkingLevelName, get_settings
 from dostgpt.core.gemini import generate_with_fallback, stream_with_fallback
 from dostgpt.orchestration.memory import sanitize_history, trim_history_to_budget
 from dostgpt.orchestration.schemas import ChatMessage
@@ -46,16 +46,17 @@ def generate_answer(
     system_instruction: str,
     question: str,
     history: Sequence[ChatMessage] = (),
-    temperature: float = 0.15,
-    max_output_tokens: int = 3072,
+    thinking_level: ThinkingLevelName | None = None,
+    max_output_tokens: int = 32768,
 ) -> GenerationOutput:
     """Run one grounded generation call with automatic multi-model failover."""
+    level = thinking_level or get_settings().gemini_chat_thinking_level
     response, actual_model = generate_with_fallback(
         contents=_to_genai_contents(history, question),
         config=types.GenerateContentConfig(
             system_instruction=system_instruction,
-            temperature=temperature,
             max_output_tokens=max_output_tokens,
+            thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel(level.upper())),
         ),
     )
     usage = getattr(response, "usage_metadata", None)
@@ -74,16 +75,17 @@ def stream_answer(
     system_instruction: str,
     question: str,
     history: Sequence[ChatMessage] = (),
-    temperature: float = 0.15,
-    max_output_tokens: int = 3072,
+    thinking_level: ThinkingLevelName | None = None,
+    max_output_tokens: int = 32768,
 ) -> Iterator[tuple[str, int, int, str]]:
     """Yield `(text_delta, prompt_tokens, output_tokens, actual_model)` chunks with failover."""
+    level = thinking_level or get_settings().gemini_chat_thinking_level
     for chunk, actual_model in stream_with_fallback(
         contents=_to_genai_contents(history, question),
         config=types.GenerateContentConfig(
             system_instruction=system_instruction,
-            temperature=temperature,
             max_output_tokens=max_output_tokens,
+            thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel(level.upper())),
         ),
     ):
         delta = chunk.text or ""
